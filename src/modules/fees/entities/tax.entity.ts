@@ -45,9 +45,7 @@ export class Tax extends BaseEntity {
   @Column({ default: true })
   isActive: boolean;
 
-  @ApiProperty({ description: 'Hotel ID this tax applies to (null for global taxes)' })
-  @Column({ nullable: true })
-  hotelId: string;
+  // hotelId đã được khai báo trong BaseEntity
 
   @ApiProperty({ description: 'Tax registration number' })
   @Column({ nullable: true })

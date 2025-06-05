@@ -6,8 +6,8 @@ import { OfflinePayment, OfflinePaymentMethod, OfflinePaymentStatus } from './en
 import { PaymentsService } from '../payments/payments.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
-import { TransactionStatus } from '../../common/enums/transaction-status.enum';
 import { TransactionType } from '../../common/enums/transaction-type.enum';
+import { PaymentMethod } from '../../common/enums/payment-method.enum';
 
 @Injectable()
 export class OfflinePaymentsService {
@@ -30,7 +30,10 @@ export class OfflinePaymentsService {
     this.logger.log(`Creating offline payment for payment ${createOfflinePaymentDto.paymentId}`);
     
     // Verify the payment exists and is in a valid state
-    const payment = await this.paymentsService.findOne(createOfflinePaymentDto.paymentId);
+    if (!createOfflinePaymentDto.paymentId || !createOfflinePaymentDto.tenantId) {
+      throw new BadRequestException('Payment ID and Tenant ID are required for offline payment');
+    }
+    const payment = await this.paymentsService.findOne(createOfflinePaymentDto.paymentId, createOfflinePaymentDto.tenantId);
     
     if (!payment) {
       throw new NotFoundException(`Payment ${createOfflinePaymentDto.paymentId} not found`);
@@ -141,16 +144,21 @@ export class OfflinePaymentsService {
     await this.offlinePaymentRepository.save(offlinePayment);
     
     // Get the associated payment
-    const payment = await this.paymentsService.findOne(offlinePayment.paymentId);
+    if (!offlinePayment.tenantId) {
+      throw new BadRequestException('Tenant ID is required');
+    }
+    const payment = await this.paymentsService.findOne(offlinePayment.paymentId, offlinePayment.tenantId);
     
     // Create a transaction record for this offline payment
     const transaction = await this.transactionsService.create({
       paymentId: payment.id,
       tenantId: payment.tenantId,
+      hotelId: payment.hotelId,
       amount: offlinePayment.amount,
       currency: offlinePayment.currency,
       type: TransactionType.PAYMENT,
-      status: TransactionStatus.COMPLETED,
+      method: PaymentMethod.CASH, // Sử dụng PaymentMethod.CASH thay vì offlinePayment.method
+      status: 'COMPLETED', // Sử dụng chuỗi thay vì enum
       gatewayTransactionId: offlinePayment.referenceNumber || `OFFLINE-${offlinePayment.id}`,
       gatewayResponse: {
         method: offlinePayment.method,
@@ -166,10 +174,10 @@ export class OfflinePaymentsService {
     });
     
     // Update payment status to COMPLETED
+    // Chỉ cập nhật trạng thái vì completedAt không có trong UpdatePaymentDto
     await this.paymentsService.update(payment.id, {
       status: PaymentStatus.COMPLETED,
-      completedAt: new Date(),
-    });
+    }, payment.tenantId);
     
     // Send notification about the confirmed payment
     this.notificationClient.emit('payment.offline.confirmed', {
@@ -215,7 +223,10 @@ export class OfflinePaymentsService {
     await this.offlinePaymentRepository.save(offlinePayment);
     
     // Get the associated payment
-    const payment = await this.paymentsService.findOne(offlinePayment.paymentId);
+    if (!offlinePayment.tenantId) {
+      throw new BadRequestException('Tenant ID is required');
+    }
+    const payment = await this.paymentsService.findOne(offlinePayment.paymentId, offlinePayment.tenantId);
     
     // Send notification about the rejected payment
     this.notificationClient.emit('payment.offline.rejected', {

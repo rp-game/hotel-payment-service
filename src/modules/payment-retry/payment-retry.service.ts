@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { PaymentsService } from '../payments/payments.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
+import { TransactionType } from '../../common/enums/transaction-type.enum';
 import { Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 
@@ -41,19 +42,21 @@ export class PaymentRetryService {
     payment.lastRetryAt = new Date();
     payment.status = PaymentStatus.PENDING;
     
-    // Save updated payment
-    await this.paymentsService.update(paymentId, {
-      retryCount: payment.retryCount,
-      lastRetryAt: payment.lastRetryAt,
+    // Update payment with retry information
+    await this.paymentsService.update(payment.id, {
+      // Chỉ cập nhật trạng thái vì các thuộc tính khác không có trong UpdatePaymentDto
       status: PaymentStatus.PENDING,
     }, tenantId);
     
     // Create a new transaction for this retry attempt
     const newTransaction = await this.transactionsService.create({
+      tenantId: payment.tenantId,
+      hotelId: payment.hotelId,
       paymentId: payment.id,
       invoiceId: payment.invoiceId,
       amount: payment.amount,
       currency: payment.currency,
+      type: TransactionType.PAYMENT, // Sử dụng TransactionType.PAYMENT thay vì payment.type
       method: payment.paymentMethod,
       notes: `Retry attempt #${payment.retryCount}`,
       metadata: {

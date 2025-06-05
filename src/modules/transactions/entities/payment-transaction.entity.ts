@@ -43,6 +43,10 @@ export class PaymentTransaction extends BaseEntity {
   @Column({ nullable: true })
   transactionReference: string;
 
+  @ApiProperty({ description: 'Gateway transaction ID for reconciliation' })
+  @Column({ nullable: true })
+  gatewayTransactionId: string;
+
   @ApiProperty({ description: 'User ID who processed the transaction' })
   @Column({ nullable: true })
   processedBy: string;

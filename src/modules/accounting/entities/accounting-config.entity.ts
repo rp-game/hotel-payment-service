@@ -5,13 +5,7 @@ import { AccountingSystem } from './accounting-entry.entity';
 
 @Entity('accounting_configs')
 export class AccountingConfig extends BaseEntity {
-  @ApiProperty({ description: 'Tenant ID this configuration belongs to' })
-  @Column()
-  tenantId: string;
-
-  @ApiProperty({ description: 'Hotel ID this configuration belongs to (null for tenant-wide config)' })
-  @Column({ nullable: true })
-  hotelId: string;
+  // tenantId và hotelId đã được khai báo trong BaseEntity
 
   @ApiProperty({ description: 'Accounting system type' })
   @Column({ type: 'enum', enum: AccountingSystem })

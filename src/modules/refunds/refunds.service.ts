@@ -1,13 +1,13 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, FindOptionsWhere } from 'typeorm';
+import { Repository, FindOptionsWhere, IsNull } from 'typeorm';
 import { Refund, RefundStatus, RefundReason, RefundType } from './entities/refund.entity';
 import { PaymentsService } from '../payments/payments.service';
-import { TransactionsService } from '../transactions/transactions.service';
+import { TransactionType } from '../../common/enums/transaction-type.enum';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { TransactionsService } from '../transactions/transactions.service';
+import { Cron, CronExpression } from '@nestjs/schedule';
 
 @Injectable()
 export class RefundsService {
@@ -27,9 +27,17 @@ export class RefundsService {
    * @returns Created refund
    */
   async create(createRefundDto: Partial<Refund>): Promise<Refund> {
+    if (!createRefundDto.paymentId) {
+      throw new BadRequestException('Payment ID is required for refund');
+    }
+    
     this.logger.log(`Creating refund request for payment ${createRefundDto.paymentId}`);
     
     // Validate payment exists and can be refunded
+    if (!createRefundDto.tenantId) {
+      throw new BadRequestException('Tenant ID is required for refund');
+    }
+    
     const payment = await this.paymentsService.findOne(createRefundDto.paymentId, createRefundDto.tenantId);
     
     if (!payment) {
@@ -159,7 +167,8 @@ export class RefundsService {
         where: {
           status: RefundStatus.PENDING,
           approvedAt: { $ne: null } as any, // TypeORM syntax for "not null"
-          processedAt: null,
+          // Sử dụng IsNull từ typeorm thay vì gán null trực tiếp
+          processedAt: IsNull(),
         },
       });
       
@@ -220,11 +229,13 @@ export class RefundsService {
       
       // Create transaction record for the refund
       const transaction = await this.transactionsService.create({
+        tenantId: refund.tenantId,
+        hotelId: refund.hotelId,
         paymentId: payment.id,
         invoiceId: payment.invoiceId,
         amount: refund.amount,
         currency: refund.currency,
-        type: 'REFUND',
+        type: TransactionType.REFUND,
         method: payment.paymentMethod,
         gatewayTransactionId: gatewayRefundId,
         status: 'COMPLETED',

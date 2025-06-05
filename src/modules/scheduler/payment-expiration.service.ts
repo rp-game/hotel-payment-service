@@ -56,7 +56,7 @@ export class PaymentExpirationService {
     
     try {
       // Update payment status to EXPIRED
-      await this.paymentsService.updateStatus(payment.id, PaymentStatus.EXPIRED);
+      await this.paymentsService.updateStatus(payment.id, PaymentStatus.EXPIRED, payment.tenantId);
       
       // Update related transactions
       if (payment.gatewayTransactionId) {

@@ -112,11 +112,12 @@ export class PaymentsService {
    * Update payment status
    * @param id Payment ID
    * @param status New payment status
+   * @param tenantId Tenant ID
    * @returns Updated payment
    */
-  async updateStatus(id: string, status: PaymentStatus): Promise<Payment> {
+  async updateStatus(id: string, status: PaymentStatus, tenantId: string): Promise<Payment> {
     const payment = await this.paymentRepository.findOne({
-      where: { id },
+      where: { id, tenantId },
     });
     
     if (!payment) {

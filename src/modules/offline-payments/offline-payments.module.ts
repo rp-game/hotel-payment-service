@@ -18,7 +18,7 @@ import { ClientsModule, Transport } from '@nestjs/microservices';
         transport: Transport.TCP,
         options: {
           host: process.env.NOTIFICATION_SERVICE_HOST || 'localhost',
-          port: parseInt(process.env.NOTIFICATION_SERVICE_PORT) || 3002,
+          port: process.env.NOTIFICATION_SERVICE_PORT ? parseInt(process.env.NOTIFICATION_SERVICE_PORT) : 3002,
         },
       },
     ]),

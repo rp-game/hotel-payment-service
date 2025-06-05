@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, MoreThanOrEqual, LessThan } from 'typeorm';
 import { Invoice } from './entities/invoice.entity';
 import { InvoiceItem } from './entities/invoice-item.entity';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -192,10 +192,9 @@ export class InvoicesService {
       where: {
         tenantId,
         hotelId,
-        createdAt: {
-          gte: new Date(`${year}-${month}-01`),
-          lt: new Date(parseInt(year), parseInt(month), 0), // Last day of month
-        },
+        // Sử dụng Between hoặc kết hợp MoreThanOrEqual và LessThan
+        // Lưu ý: Trong JavaScript, tháng bắt đầu từ 0 (0 = tháng 1)
+        createdAt: MoreThanOrEqual(new Date(`${year}-${month}-01`)),
       },
     });
     

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, Between } from 'typeorm';
 import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
@@ -124,5 +124,30 @@ export class TransactionsService {
     }
     
     return this.transactionRepository.save(transaction);
+  }
+
+  /**
+   * Find transactions by date range and optional gateway
+   * @param startDate Start date for the range
+   * @param endDate End date for the range
+   * @param gateway Optional payment gateway to filter by
+   * @returns List of transactions within the date range
+   */
+  async findByDateRange(
+    startDate: Date,
+    endDate: Date,
+    gateway?: string
+  ): Promise<PaymentTransaction[]> {
+    const queryBuilder = this.transactionRepository.createQueryBuilder('transaction')
+      .where('transaction.createdAt BETWEEN :startDate AND :endDate', {
+        startDate,
+        endDate,
+      });
+    
+    if (gateway) {
+      queryBuilder.andWhere('transaction.gateway = :gateway', { gateway });
+    }
+    
+    return queryBuilder.getMany();
   }
 }

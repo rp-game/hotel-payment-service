@@ -93,9 +93,7 @@ export class AccountingEntry extends BaseEntity {
   @Column({ type: 'jsonb', nullable: true })
   accountingData: Record<string, any>;
 
-  @ApiProperty({ description: 'Hotel ID this entry belongs to' })
-  @Column({ nullable: true })
-  hotelId: string;
+  // hotelId đã được khai báo trong BaseEntity
 
   @ApiProperty({ description: 'Department code this entry belongs to' })
   @Column({ nullable: true })

@@ -45,9 +45,7 @@ export class Fee extends BaseEntity {
   @Column({ default: true })
   isActive: boolean;
 
-  @ApiProperty({ description: 'Hotel ID this fee applies to (null for global fees)' })
-  @Column({ nullable: true })
-  hotelId: string;
+  // hotelId đã được khai báo trong BaseEntity
 
   @ApiProperty({ description: 'Minimum transaction amount for this fee to apply' })
   @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })

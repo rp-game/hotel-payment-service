@@ -47,6 +47,16 @@ export class CreateTransactionDto {
   @IsString()
   transactionReference?: string;
 
+  @ApiProperty({ description: 'Transaction ID from payment gateway', required: false })
+  @IsOptional()
+  @IsString()
+  gatewayTransactionId?: string;
+
+  @ApiProperty({ description: 'Status of the transaction', required: false })
+  @IsOptional()
+  @IsString()
+  status?: string;
+
   @ApiProperty({ description: 'User ID who processed the transaction', required: false })
   @IsOptional()
   @IsString()
@@ -60,4 +70,8 @@ export class CreateTransactionDto {
   @ApiProperty({ description: 'Response from payment gateway', required: false })
   @IsOptional()
   gatewayResponse?: Record<string, any>;
+
+  @ApiProperty({ description: 'Additional metadata for the transaction', required: false })
+  @IsOptional()
+  metadata?: Record<string, any>;
 }

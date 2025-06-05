@@ -57,9 +57,10 @@ export class FraudRule extends BaseEntity {
   @Column({ type: 'jsonb' })
   config: Record<string, any>;
 
-  @ApiProperty({ description: 'Hotel ID this rule applies to (null for global rules)' })
-  @Column({ nullable: true })
-  hotelId: string;
+  // hotelId is already defined in BaseEntity
+  // @ApiProperty({ description: 'Hotel ID this rule applies to (null for global rules)' })
+  // @Column({ nullable: true })
+  // hotelId: string;
 
   @ApiProperty({ description: 'Score value for this rule (used in scoring systems)' })
   @Column({ type: 'integer', default: 10 })

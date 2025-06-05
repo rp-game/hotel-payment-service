@@ -149,8 +149,8 @@ export class FeesController {
       countryCode,
       regionCode || null,
       cityCode || null,
-      tenantId,
-      hotelId,
+      tenantId || '',
+      hotelId || '',
     );
   }
 }

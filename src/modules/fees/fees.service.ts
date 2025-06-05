@@ -210,7 +210,7 @@ export class FeesService {
     }).filter(Boolean);
     
     // Calculate total fees
-    const totalFeeAmount = calculatedFees.reduce((sum, fee) => sum + fee.amount, 0);
+    const totalFeeAmount = calculatedFees.reduce((sum, fee) => sum + (fee?.amount || 0), 0);
     
     return {
       fees: calculatedFees,
@@ -251,8 +251,8 @@ export class FeesService {
           tenantId,
           hotelId,
           countryCode,
-          regionCode,
-          cityCode,
+          ...(regionCode ? { regionCode } : { regionCode: IsNull() }),
+          ...(cityCode ? { cityCode } : { cityCode: IsNull() }),
           isActive: true,
           startDate: LessThanOrEqual(now),
           endDate: MoreThanOrEqual(now),
@@ -262,7 +262,7 @@ export class FeesService {
           tenantId,
           hotelId,
           countryCode,
-          regionCode,
+          ...(regionCode ? { regionCode } : { regionCode: IsNull() }),
           cityCode: IsNull(),
           isActive: true,
           startDate: LessThanOrEqual(now),
@@ -284,8 +284,8 @@ export class FeesService {
           tenantId,
           hotelId: IsNull(),
           countryCode,
-          regionCode,
-          cityCode,
+          ...(regionCode ? { regionCode } : { regionCode: IsNull() }),
+          ...(cityCode ? { cityCode } : { cityCode: IsNull() }),
           isActive: true,
           startDate: LessThanOrEqual(now),
           endDate: MoreThanOrEqual(now),
@@ -295,7 +295,7 @@ export class FeesService {
           tenantId,
           hotelId: IsNull(),
           countryCode,
-          regionCode,
+          ...(regionCode ? { regionCode } : { regionCode: IsNull() }),
           cityCode: IsNull(),
           isActive: true,
           startDate: LessThanOrEqual(now),
