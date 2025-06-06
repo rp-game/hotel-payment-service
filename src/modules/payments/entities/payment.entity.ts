@@ -1,4 +1,4 @@
-import { Entity, Column, ManyToOne, OneToMany, JoinColumn } from 'typeorm';
+import { Entity, Column, ManyToOne, OneToMany, JoinColumn, Index } from 'typeorm';
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { PaymentMethod } from '../../../common/enums/payment-method.enum';
@@ -6,6 +6,11 @@ import { PaymentGateway } from '../../../common/enums/payment-gateway.enum';
 import { PaymentStatus } from '../../../common/enums/payment-status.enum';
 
 @Entity('payments')
+@Index('payments_tenantid_hotelid_idx', ['tenantId', 'hotelId'])
+@Index('payments_bookingid_idx', ['bookingId'])
+@Index('payments_status_idx', ['status'])
+@Index('payments_paymentmethod_idx', ['paymentMethod'])
+@Index('payments_gatewaytransactionid_idx', ['gatewayTransactionId'])
 export class Payment extends BaseEntity {
   @ApiProperty({ description: 'Booking ID associated with this payment' })
   @Column({ nullable: true })
