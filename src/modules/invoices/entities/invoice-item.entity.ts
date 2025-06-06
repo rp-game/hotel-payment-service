@@ -3,10 +3,12 @@ import { ApiProperty } from '@nestjs/swagger';
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { InvoiceItemType } from '../../../common/enums/invoice-item-type.enum';
 import { Invoice } from './invoice.entity';
+import { Type } from 'class-transformer';
 
 @Entity('invoice_items')
 export class InvoiceItem extends BaseEntity {
-  @ApiProperty({ description: 'Invoice this item belongs to' })
+  @ApiProperty({ description: 'Invoice this item belongs to', type: () => Invoice })
+  @Type(() => Invoice)
   @ManyToOne(() => Invoice, invoice => invoice.items, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'invoiceId' })
   invoice: Invoice;

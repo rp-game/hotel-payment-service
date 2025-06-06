@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { InvoiceStatus } from '../../../common/enums/invoice-status.enum';
 import { InvoiceItem } from './invoice-item.entity';
+import { Type } from 'class-transformer';
 
 @Entity('invoices')
 export class Invoice extends BaseEntity {
@@ -86,7 +87,8 @@ export class Invoice extends BaseEntity {
   @Column({ type: 'text', nullable: true })
   notes: string;
 
-  @ApiProperty({ description: 'Invoice items', type: [InvoiceItem] })
+  @ApiProperty({ description: 'Invoice items', type: () => [InvoiceItem] })
+  @Type(() => InvoiceItem)
   @OneToMany(() => InvoiceItem, item => item.invoice, { cascade: true })
   items: InvoiceItem[];
 }
