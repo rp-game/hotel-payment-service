@@ -9,6 +9,7 @@ import { TransactionsModule } from './modules/transactions/transactions.module';
 import { ReceivablesModule } from './modules/receivables/receivables.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { GatewaysModule } from './modules/gateways/gateways.module';
+import { PaymentMethodsModule } from './modules/payment-methods/payment-methods.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { GatewaysModule } from './modules/gateways/gateways.module';
     ReceivablesModule,
     SettingsModule,
     GatewaysModule,
+    PaymentMethodsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

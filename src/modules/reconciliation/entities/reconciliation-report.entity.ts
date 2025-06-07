@@ -5,9 +5,9 @@ import { ReconciliationItem } from './reconciliation-item.entity';
 import { PaymentGateway } from '../../../common/enums/payment-gateway.enum';
 
 export enum ReconciliationStatus {
-  PENDING = 'PENDING',
-  COMPLETED = 'COMPLETED',
-  FAILED = 'FAILED',
+  PENDING = 'pending',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
 }
 
 @Entity('reconciliation_reports')

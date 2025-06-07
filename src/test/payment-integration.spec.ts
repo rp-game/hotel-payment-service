@@ -127,7 +127,7 @@ describe('Payment Integration Tests', () => {
 
       expect(response.status).toBe(201);
       expect(response.body).toHaveProperty('id');
-      expect(response.body.status).toBe('PENDING');
+      expect(response.body.status).toBe('pending');
       
       testReceivableId = response.body.id;
     });

@@ -15,3 +15,4 @@ export { AccountingEntry } from '../../modules/accounting/entities/accounting-en
 export { AccountingConfig } from '../../modules/accounting/entities/accounting-config.entity';
 export { ReconciliationReport } from '../../modules/reconciliation/entities/reconciliation-report.entity';
 export { ReconciliationItem } from '../../modules/reconciliation/entities/reconciliation-item.entity';
+export { PaymentMethod } from '../../modules/payment-methods/entities/payment-method.entity';

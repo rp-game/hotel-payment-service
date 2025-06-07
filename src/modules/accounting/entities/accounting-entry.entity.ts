@@ -3,28 +3,28 @@ import { ApiProperty } from '@nestjs/swagger';
 import { BaseEntity } from '../../../common/entities/base.entity';
 
 export enum AccountingEntryType {
-  REVENUE = 'REVENUE',
-  EXPENSE = 'EXPENSE',
-  REFUND = 'REFUND',
-  FEE = 'FEE',
-  TAX = 'TAX',
-  ADJUSTMENT = 'ADJUSTMENT',
+  REVENUE = 'revenue',
+  EXPENSE = 'expense',
+  REFUND = 'refund',
+  FEE = 'fee',
+  TAX = 'tax',
+  ADJUSTMENT = 'adjustment',
 }
 
 export enum AccountingEntryStatus {
-  PENDING = 'PENDING',
-  SYNCED = 'SYNCED',
-  ERROR = 'ERROR',
-  MANUAL_REVIEW = 'MANUAL_REVIEW',
+  PENDING = 'pending',
+  SYNCED = 'synced',
+  ERROR = 'error',
+  MANUAL_REVIEW = 'manual_review',
 }
 
 export enum AccountingSystem {
-  QUICKBOOKS = 'QUICKBOOKS',
-  XERO = 'XERO',
-  SAGE = 'SAGE',
-  ORACLE = 'ORACLE',
-  SAP = 'SAP',
-  CUSTOM = 'CUSTOM',
+  QUICKBOOKS = 'quickbooks',
+  XERO = 'xero',
+  SAGE = 'sage',
+  ORACLE = 'oracle',
+  SAP = 'sap',
+  CUSTOM = 'custom',
 }
 
 @Entity('accounting_entries')

@@ -238,7 +238,7 @@ export class RefundsService {
         type: TransactionType.REFUND,
         method: payment.paymentMethod,
         gatewayTransactionId: gatewayRefundId,
-        status: 'COMPLETED',
+        status: 'completed',
         metadata: {
           refundId: refund.id,
           reason: refund.reason,

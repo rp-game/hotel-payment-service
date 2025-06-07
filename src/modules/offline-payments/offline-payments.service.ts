@@ -158,8 +158,8 @@ export class OfflinePaymentsService {
       currency: offlinePayment.currency,
       type: TransactionType.PAYMENT,
       method: PaymentMethod.CASH, // Sử dụng PaymentMethod.CASH thay vì offlinePayment.method
-      status: 'COMPLETED', // Sử dụng chuỗi thay vì enum
-      gatewayTransactionId: offlinePayment.referenceNumber || `OFFLINE-${offlinePayment.id}`,
+      status: 'completed', // Sử dụng chuỗi thay vì enum
+      gatewayTransactionId: offlinePayment.referenceNumber || `offline-${offlinePayment.id}`,
       gatewayResponse: {
         method: offlinePayment.method,
         receivedBy: offlinePayment.receivedBy,

@@ -4,11 +4,11 @@ import { BaseEntity } from '../../../common/entities/base.entity';
 import { FraudRule, FraudRuleAction, FraudRuleSeverity } from './fraud-rule.entity';
 
 export enum FraudCaseStatus {
-  OPEN = 'OPEN',
-  UNDER_REVIEW = 'UNDER_REVIEW',
-  CONFIRMED = 'CONFIRMED',
-  DISMISSED = 'DISMISSED',
-  RESOLVED = 'RESOLVED',
+  OPEN = 'open',
+  UNDER_REVIEW = 'under_review',
+  CONFIRMED = 'confirmed',
+  DISMISSED = 'dismissed',
+  RESOLVED = 'resolved',
 }
 
 export enum FraudCaseResolution {

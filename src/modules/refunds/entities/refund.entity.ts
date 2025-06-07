@@ -4,26 +4,26 @@ import { BaseEntity } from '../../../common/entities/base.entity';
 import { Payment } from '../../payments/entities/payment.entity';
 
 export enum RefundStatus {
-  PENDING = 'PENDING',
-  PROCESSING = 'PROCESSING',
-  COMPLETED = 'COMPLETED',
-  FAILED = 'FAILED',
+  PENDING = 'pending',
+  PROCESSING = 'processing',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
 }
 
 export enum RefundReason {
-  CUSTOMER_REQUEST = 'CUSTOMER_REQUEST',
-  DUPLICATE_PAYMENT = 'DUPLICATE_PAYMENT',
-  FRAUDULENT_CHARGE = 'FRAUDULENT_CHARGE',
-  SERVICE_ISSUE = 'SERVICE_ISSUE',
-  BOOKING_CANCELLED = 'BOOKING_CANCELLED',
-  BOOKING_MODIFIED = 'BOOKING_MODIFIED',
-  PRICE_ADJUSTMENT = 'PRICE_ADJUSTMENT',
-  OTHER = 'OTHER',
+  CUSTOMER_REQUEST = 'customer_request',
+  DUPLICATE_PAYMENT = 'duplicate_payment',
+  FRAUDULENT_CHARGE = 'fraudulent_charge',
+  SERVICE_ISSUE = 'service_issue',
+  BOOKING_CANCELLED = 'booking_cancelled',
+  BOOKING_MODIFIED = 'booking_modified',
+  PRICE_ADJUSTMENT = 'price_adjustment',
+  OTHER = 'other',
 }
 
 export enum RefundType {
-  FULL = 'FULL',
-  PARTIAL = 'PARTIAL',
+  FULL = 'full',
+  PARTIAL = 'partial',
 }
 
 @Entity('refunds')
