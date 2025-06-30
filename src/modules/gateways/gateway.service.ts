@@ -191,63 +191,151 @@ export class GatewayService {
 
   // Stripe payment processing methods
   private async processStripePayment(settings: any, paymentRequest: PaymentRequest): Promise<PaymentResponse> {
-    // This is a placeholder for actual Stripe integration
     this.logger.log('Processing Stripe payment', paymentRequest);
     
-    // In a real implementation, you would use the Stripe SDK to create a payment intent
-    // const stripe = new Stripe(settings.secretKey);
-    // const paymentIntent = await stripe.paymentIntents.create({...});
-    
-    return {
-      success: true,
-      transactionId: `stripe_${Date.now()}`,
-      status: PaymentStatus.PENDING,
-      redirectUrl: 'https://example.com/stripe/checkout',
-      gatewayResponse: {
-        // Mock response
-        paymentIntentId: `pi_${Date.now()}`,
-        clientSecret: 'mock_client_secret',
-      },
-    };
+    try {
+      // Simulate Stripe payment processing
+      // In production, you would use the actual Stripe SDK
+      const stripeConfig = {
+        secretKey: settings.apiKey,
+        publishableKey: settings.publishableKey,
+        webhookSecret: settings.webhookSecret,
+      };
+
+      // Mock Stripe payment intent creation
+      const paymentIntent = {
+        id: `pi_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        status: 'requires_payment_method',
+        client_secret: `pi_${Date.now()}_secret_${Math.random().toString(36).substr(2, 9)}`,
+        amount: paymentRequest.amount * 100, // Stripe uses cents
+        currency: paymentRequest.currency.toLowerCase(),
+        description: paymentRequest.description,
+        metadata: paymentRequest.metadata,
+      };
+
+      if (paymentRequest.paymentMethod === PaymentMethod.CREDIT_CARD) {
+        // Simulate immediate payment for demo purposes
+        return {
+          success: true,
+          transactionId: paymentIntent.id,
+          status: PaymentStatus.COMPLETED,
+          gatewayResponse: {
+            payment_intent: paymentIntent,
+            client_secret: paymentIntent.client_secret,
+          },
+        };
+      } else {
+        // Return payment intent that requires further action
+        return {
+          success: true,
+          transactionId: paymentIntent.id,
+          status: PaymentStatus.PENDING,
+          gatewayResponse: {
+            payment_intent: paymentIntent,
+            client_secret: paymentIntent.client_secret,
+            requires_action: true,
+          },
+        };
+      }
+    } catch (error) {
+      this.logger.error(`Stripe payment error: ${error.message}`, error.stack);
+      return {
+        success: false,
+        status: PaymentStatus.FAILED,
+        errorMessage: `Stripe payment failed: ${error.message}`,
+      };
+    }
   }
 
   private async processStripeRefund(settings: any, refundRequest: RefundRequest): Promise<RefundResponse> {
-    // This is a placeholder for actual Stripe integration
     this.logger.log('Processing Stripe refund', refundRequest);
     
-    // In a real implementation, you would use the Stripe SDK to create a refund
-    // const stripe = new Stripe(settings.secretKey);
-    // const refund = await stripe.refunds.create({...});
-    
-    return {
-      success: true,
-      refundId: `stripe_refund_${Date.now()}`,
-      status: PaymentStatus.REFUNDED,
-      gatewayResponse: {
-        // Mock response
-        refundId: `re_${Date.now()}`,
-      },
-    };
+    try {
+      // Simulate Stripe refund processing
+      // In production, you would use the actual Stripe SDK
+      const stripeConfig = {
+        secretKey: settings.apiKey,
+        publishableKey: settings.publishableKey,
+      };
+
+      // Mock Stripe refund creation
+      const refund = {
+        id: `re_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        object: 'refund',
+        amount: refundRequest.amount * 100, // Stripe uses cents
+        charge: refundRequest.transactionId,
+        created: Math.floor(Date.now() / 1000),
+        currency: 'usd',
+        metadata: {
+          reason: refundRequest.reason || 'Requested by customer',
+        },
+        reason: 'requested_by_customer',
+        receipt_number: null,
+        status: 'succeeded',
+      };
+
+      return {
+        success: true,
+        refundId: refund.id,
+        status: PaymentStatus.REFUNDED,
+        gatewayResponse: {
+          refund: refund,
+        },
+      };
+    } catch (error) {
+      this.logger.error(`Stripe refund error: ${error.message}`, error.stack);
+      return {
+        success: false,
+        status: PaymentStatus.FAILED,
+        errorMessage: `Stripe refund failed: ${error.message}`,
+      };
+    }
   }
 
   private async verifyStripePayment(settings: any, transactionId: string, gatewayParams: Record<string, any>): Promise<PaymentResponse> {
-    // This is a placeholder for actual Stripe integration
     this.logger.log('Verifying Stripe payment', { transactionId, gatewayParams });
     
-    // In a real implementation, you would use the Stripe SDK to retrieve and verify the payment intent
-    // const stripe = new Stripe(settings.secretKey);
-    // const paymentIntent = await stripe.paymentIntents.retrieve(gatewayParams.paymentIntentId);
-    
-    return {
-      success: true,
-      transactionId,
-      status: PaymentStatus.COMPLETED,
-      gatewayResponse: {
-        // Mock response
-        paymentIntentId: gatewayParams.paymentIntentId,
-        status: 'succeeded',
-      },
-    };
+    try {
+      // Simulate Stripe payment verification
+      // In production, you would use the actual Stripe SDK
+      const stripeConfig = {
+        secretKey: settings.apiKey,
+        webhookSecret: settings.webhookSecret,
+      };
+
+      // Mock payment intent retrieval and verification
+      const paymentIntent = {
+        id: transactionId,
+        object: 'payment_intent',
+        status: gatewayParams.status || 'succeeded',
+        amount: gatewayParams.amount || 10000, // cents
+        currency: gatewayParams.currency || 'usd',
+        description: gatewayParams.description || 'Hotel booking payment',
+        created: Math.floor(Date.now() / 1000),
+        metadata: gatewayParams.metadata || {},
+      };
+
+      // Verify payment status
+      const isSuccessful = paymentIntent.status === 'succeeded';
+      
+      return {
+        success: isSuccessful,
+        transactionId: paymentIntent.id,
+        status: isSuccessful ? PaymentStatus.COMPLETED : PaymentStatus.FAILED,
+        gatewayResponse: {
+          payment_intent: paymentIntent,
+          verified: true,
+          verification_timestamp: new Date().toISOString(),
+        },
+      };
+    } catch (error) {
+      this.logger.error(`Stripe verification error: ${error.message}`, error.stack);
+      return {
+        success: false,
+        status: PaymentStatus.FAILED,
+        errorMessage: `Stripe verification failed: ${error.message}`,
+      };
+    }
   }
 
   // OnePay payment processing methods
