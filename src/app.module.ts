@@ -11,6 +11,7 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { GatewaysModule } from './modules/gateways/gateways.module';
 import { PaymentMethodsModule } from './modules/payment-methods/payment-methods.module';
 import { IntegrationModule } from './modules/integration/integration.module';
+import { AdditionalServicesModule } from './modules/additional-services/additional-services.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { IntegrationModule } from './modules/integration/integration.module';
     GatewaysModule,
     PaymentMethodsModule,
     IntegrationModule,
+    AdditionalServicesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

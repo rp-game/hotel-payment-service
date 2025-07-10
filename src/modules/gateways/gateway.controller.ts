@@ -2,6 +2,9 @@ import { Body, Controller, Get, Param, Post, Query, HttpStatus } from '@nestjs/c
 import { ApiOperation, ApiResponse, ApiTags, ApiQuery, ApiParam } from '@nestjs/swagger';
 import { GatewayService, PaymentRequest, PaymentResponse, RefundRequest, RefundResponse } from './gateway.service';
 import { WebhookService } from './webhook.service';
+import { VNPayGatewayService } from './vnpay-gateway.service';
+import { OnePayGatewayService } from './onepay-gateway.service';
+import { SettingsService } from '../settings/settings.service';
 import { PaymentGateway } from '../../common/enums/payment-gateway.enum';
 import { PaymentMethod } from '../../common/enums/payment-method.enum';
 
@@ -10,7 +13,10 @@ import { PaymentMethod } from '../../common/enums/payment-method.enum';
 export class GatewayController {
   constructor(
     private readonly gatewayService: GatewayService,
-    private readonly webhookService: WebhookService
+    private readonly webhookService: WebhookService,
+    private readonly vnpayGatewayService: VNPayGatewayService,
+    private readonly onePayGatewayService: OnePayGatewayService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   @Post(':gateway/payment')
@@ -73,5 +79,79 @@ export class GatewayController {
     @Body() webhookData: any,
   ) {
     return this.webhookService.processWebhook(gateway, webhookData);
+  }
+
+  @Get('vnpay/test-connection')
+  @ApiOperation({ summary: 'Test VNPay gateway connection' })
+  @ApiQuery({ name: 'tenantId', required: true, description: 'Tenant ID' })
+  @ApiQuery({ name: 'hotelId', required: true, description: 'Hotel ID' })
+  @ApiResponse({ status: HttpStatus.OK, description: 'Connection test result' })
+  async testVNPayConnection(
+    @Query('tenantId') tenantId: string,
+    @Query('hotelId') hotelId: string,
+  ) {
+    try {
+      const settings = await this.settingsService.findByGateway(PaymentGateway.VNPAY, tenantId, hotelId);
+      
+      if (!settings) {
+        return {
+          success: false,
+          message: 'VNPay gateway not configured for this tenant and hotel',
+        };
+      }
+
+      const isConnected = await this.vnpayGatewayService.testConnection(settings);
+      
+      return {
+        success: isConnected,
+        message: isConnected ? 'VNPay connection successful' : 'VNPay connection failed',
+        gateway: PaymentGateway.VNPAY,
+        configured: true,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `VNPay connection test failed: ${error.message}`,
+        gateway: PaymentGateway.VNPAY,
+        configured: false,
+      };
+    }
+  }
+
+  @Get('onepay/test-connection')
+  @ApiOperation({ summary: 'Test OnePay gateway connection' })
+  @ApiQuery({ name: 'tenantId', required: true, description: 'Tenant ID' })
+  @ApiQuery({ name: 'hotelId', required: true, description: 'Hotel ID' })
+  @ApiResponse({ status: HttpStatus.OK, description: 'Connection test result' })
+  async testOnePayConnection(
+    @Query('tenantId') tenantId: string,
+    @Query('hotelId') hotelId: string,
+  ) {
+    try {
+      const settings = await this.settingsService.findByGateway(PaymentGateway.ONEPAY, tenantId, hotelId);
+      
+      if (!settings) {
+        return {
+          success: false,
+          message: 'OnePay gateway not configured for this tenant and hotel',
+        };
+      }
+
+      const isConnected = await this.onePayGatewayService.testConnection(settings);
+      
+      return {
+        success: isConnected,
+        message: isConnected ? 'OnePay connection successful' : 'OnePay connection failed',
+        gateway: PaymentGateway.ONEPAY,
+        configured: true,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `OnePay connection test failed: ${error.message}`,
+        gateway: PaymentGateway.ONEPAY,
+        configured: false,
+      };
+    }
   }
 }

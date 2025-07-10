@@ -1,9 +1,23 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
+  // Create the microservice for NATS
+  const microservice = await NestFactory.createMicroservice<MicroserviceOptions>(AppModule, {
+    transport: Transport.NATS,
+    options: {
+      servers: [process.env.NATS_URL || 'nats://nats:4222'],
+    },
+  });
+
+  // Start the microservice
+  await microservice.listen();
+  console.log('Payment microservice is listening for NATS messages...');
+
+  // Also create HTTP application
   const app = await NestFactory.create(AppModule);
   
   // Set global prefix for all routes
@@ -31,9 +45,9 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, document);
   
   // Start the application
-  const port = process.env.PORT || 3003;
+  const port = process.env.PORT || 3004;
   await app.listen(port);
-  console.log(`Payment service is running on port ${port}`);
+  console.log(`Payment service HTTP server is running on port ${port}`);
 }
 
 bootstrap();

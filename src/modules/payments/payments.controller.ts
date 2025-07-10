@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, Query, HttpStatus } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags, ApiQuery, ApiParam } from '@nestjs/swagger';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import { PaymentsService } from './payments.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
@@ -91,5 +92,77 @@ export class PaymentsController {
     @Query('tenantId') tenantId: string,
   ): Promise<void> {
     await this.paymentsService.remove(id, tenantId);
+  }
+
+  @MessagePattern('payment.stats')
+  async getPaymentStats(@Payload() data: any) {
+    console.log('Received payment stats request:', data);
+    return this.paymentsService.getStats(data);
+  }
+
+  @MessagePattern('invoice.findAll')
+  async findAllInvoices(@Payload() data: any) {
+    console.log('Received invoice.findAll request:', data);
+    return this.paymentsService.findAllInvoices(data);
+  }
+
+  @MessagePattern('invoice.findOne')
+  async findOneInvoice(@Payload() data: any) {
+    console.log('Received invoice.findOne request:', data);
+    return this.paymentsService.findOneInvoice(data);
+  }
+
+  @MessagePattern('invoice.create')
+  async createInvoice(@Payload() data: any) {
+    console.log('Received invoice.create request:', data);
+    return this.paymentsService.createInvoice(data);
+  }
+
+  @MessagePattern('invoice.update')
+  async updateInvoice(@Payload() data: any) {
+    console.log('Received invoice.update request:', data);
+    return this.paymentsService.updateInvoice(data);
+  }
+
+  @MessagePattern('invoice.delete')
+  async deleteInvoice(@Payload() data: any) {
+    console.log('Received invoice.delete request:', data);
+    return this.paymentsService.deleteInvoice(data);
+  }
+
+  @MessagePattern('transaction.findAll')
+  async findAllTransactions(@Payload() data: any) {
+    console.log('Received transaction.findAll request:', data);
+    return this.paymentsService.findAllTransactions(data);
+  }
+
+  @MessagePattern('transaction.findOne')
+  async findOneTransaction(@Payload() data: any) {
+    console.log('Received transaction.findOne request:', data);
+    return this.paymentsService.findOneTransaction(data);
+  }
+
+  @MessagePattern('transaction.create')
+  async createTransaction(@Payload() data: any) {
+    console.log('Received transaction.create request:', data);
+    return this.paymentsService.createTransaction(data);
+  }
+
+  @MessagePattern('transaction.update')
+  async updateTransaction(@Payload() data: any) {
+    console.log('Received transaction.update request:', data);
+    return this.paymentsService.updateTransaction(data);
+  }
+
+  @MessagePattern('transaction.retry')
+  async retryTransaction(@Payload() data: any) {
+    console.log('Received transaction.retry request:', data);
+    return this.paymentsService.retryTransaction(data);
+  }
+
+  @MessagePattern('transaction.refund')
+  async refundTransaction(@Payload() data: any) {
+    console.log('Received transaction.refund request:', data);
+    return this.paymentsService.refundTransaction(data);
   }
 }

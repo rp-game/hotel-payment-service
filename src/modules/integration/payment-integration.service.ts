@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { GatewayService, PaymentRequest } from '../gateways/gateway.service';
 import { PaymentsService } from '../payments/payments.service';
+import { PaymentSetting } from '../settings/entities/payment-setting.entity';
 import { PaymentGateway } from '../../common/enums/payment-gateway.enum';
 import { PaymentMethod } from '../../common/enums/payment-method.enum';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
@@ -56,6 +57,8 @@ export class PaymentIntegrationService {
   constructor(
     private readonly gatewayService: GatewayService,
     private readonly paymentsService: PaymentsService,
+    @InjectRepository(PaymentSetting)
+    private readonly paymentSettingRepository: Repository<PaymentSetting>,
   ) {}
 
   /**
@@ -110,16 +113,11 @@ export class PaymentIntegrationService {
         tenantId: request.tenantId,
         hotelId: request.hotelId,
         bookingId: request.bookingId,
-        gateway: gateway,
+        paymentGateway: gateway,
         paymentMethod: request.paymentMethod,
         amount: request.amount,
         currency: request.currency,
-        status: gatewayResponse.status,
-        transactionId: gatewayResponse.transactionId,
-        gatewayResponse: gatewayResponse.gatewayResponse,
-        description: paymentRequest.description,
-        customerEmail: request.customerEmail,
-        customerName: request.customerName,
+        notes: `Status: ${gatewayResponse.status}, Transaction: ${gatewayResponse.transactionId}`,
       });
 
       return {
@@ -153,9 +151,9 @@ export class PaymentIntegrationService {
 
     try {
       // Get original payment record
-      const payment = await this.paymentsService.findByBookingAndId(
-        request.bookingId,
+      const payment = await this.paymentsService.findOne(
         request.paymentId,
+        request.tenantId,
       );
 
       if (!payment) {
@@ -176,11 +174,11 @@ export class PaymentIntegrationService {
 
       // Process refund through gateway
       const refundResponse = await this.gatewayService.processRefund(
-        payment.gateway,
+        payment.paymentGateway,
         request.tenantId,
         request.hotelId,
         {
-          transactionId: payment.transactionId,
+          transactionId: payment.gatewayTransactionId,
           amount: request.amount,
           reason: request.reason,
         },
@@ -195,13 +193,10 @@ export class PaymentIntegrationService {
       }
 
       // Update payment record with refund information
-      await this.paymentsService.addRefund(payment.id, {
-        refundId: refundResponse.refundId,
-        amount: request.amount,
-        reason: request.reason,
+      await this.paymentsService.update(payment.id, {
         status: refundResponse.status,
         gatewayResponse: refundResponse.gatewayResponse,
-      });
+      }, request.tenantId);
 
       return {
         success: true,
@@ -232,7 +227,7 @@ export class PaymentIntegrationService {
 
     try {
       // Get payment record
-      const payment = await this.paymentsService.findById(paymentId);
+      const payment = await this.paymentsService.findOne(paymentId, tenantId);
 
       if (!payment) {
         return {
@@ -244,26 +239,20 @@ export class PaymentIntegrationService {
 
       // Verify payment through gateway
       const verificationResponse = await this.gatewayService.verifyPayment(
-        payment.gateway,
+        payment.paymentGateway,
         tenantId,
         hotelId,
-        payment.transactionId,
+        payment.gatewayTransactionId,
         gatewayParams,
       );
 
       // Update payment status based on verification
-      await this.paymentsService.updateStatus(paymentId, {
-        status: verificationResponse.status,
-        gatewayResponse: {
-          ...payment.gatewayResponse,
-          verification: verificationResponse.gatewayResponse,
-        },
-      });
+      await this.paymentsService.updateStatus(paymentId, verificationResponse.status, tenantId);
 
       return {
         success: verificationResponse.success,
         paymentId: payment.id,
-        transactionId: payment.transactionId,
+        transactionId: payment.gatewayTransactionId,
         status: verificationResponse.status,
         gatewayResponse: verificationResponse.gatewayResponse,
         errorMessage: verificationResponse.errorMessage,
@@ -288,20 +277,42 @@ export class PaymentIntegrationService {
     paymentMethods: PaymentMethod[];
     gateways: PaymentGateway[];
   }> {
-    // This would typically check settings for enabled payment methods
-    // For now, return mock data
+    // Get active payment settings for the tenant and hotel
+    const activeSettings = await this.paymentSettingRepository.find({
+      where: {
+        tenantId,
+        hotelId,
+        isActive: true,
+      },
+    });
+
+    if (activeSettings.length === 0) {
+      this.logger.warn(`No active payment settings found for tenant ${tenantId}, hotel ${hotelId}`);
+      // Return default payment methods if no settings configured
+      return {
+        paymentMethods: [PaymentMethod.CREDIT_CARD],
+        gateways: [PaymentGateway.STRIPE], // Default to Stripe
+      };
+    }
+
+    // Extract unique payment methods and gateways from active settings
+    const paymentMethods = new Set<PaymentMethod>();
+    const gateways = new Set<PaymentGateway>();
+
+    activeSettings.forEach(setting => {
+      gateways.add(setting.gatewayType);
+      
+      // Add payment methods supported by this gateway
+      setting.paymentMethods.forEach(method => {
+        if (Object.values(PaymentMethod).includes(method as PaymentMethod)) {
+          paymentMethods.add(method as PaymentMethod);
+        }
+      });
+    });
+
     return {
-      paymentMethods: [
-        PaymentMethod.CREDIT_CARD,
-        PaymentMethod.DEBIT_CARD,
-        PaymentMethod.BANK_TRANSFER,
-        PaymentMethod.E_WALLET,
-      ],
-      gateways: [
-        PaymentGateway.STRIPE,
-        PaymentGateway.VNPAY,
-        PaymentGateway.ONEPAY,
-      ],
+      paymentMethods: Array.from(paymentMethods),
+      gateways: Array.from(gateways),
     };
   }
 
@@ -328,7 +339,8 @@ export class PaymentIntegrationService {
       }
 
       // Find payment by transaction ID
-      const payment = await this.paymentsService.findByTransactionId(transactionId);
+      const payments = await this.paymentsService.findAll(tenantId);
+      const payment = payments.find(p => p.gatewayTransactionId === transactionId);
 
       if (!payment) {
         return {
@@ -340,13 +352,7 @@ export class PaymentIntegrationService {
       // Update payment status based on webhook event
       const newStatus = this.mapWebhookStatusToPaymentStatus(gateway, status, eventType);
 
-      await this.paymentsService.updateStatus(payment.id, {
-        status: newStatus,
-        gatewayResponse: {
-          ...payment.gatewayResponse,
-          webhook: webhookData,
-        },
-      });
+      await this.paymentsService.updateStatus(payment.id, newStatus, tenantId);
 
       return {
         success: true,
@@ -371,7 +377,7 @@ export class PaymentIntegrationService {
         return PaymentGateway.STRIPE;
       case PaymentMethod.BANK_TRANSFER:
         return PaymentGateway.VNPAY;
-      case PaymentMethod.E_WALLET:
+      case PaymentMethod.EWALLET:
         return PaymentGateway.ONEPAY;
       default:
         return PaymentGateway.STRIPE; // Default gateway

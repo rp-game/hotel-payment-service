@@ -16,3 +16,7 @@ export { AccountingConfig } from '../../modules/accounting/entities/accounting-c
 export { ReconciliationReport } from '../../modules/reconciliation/entities/reconciliation-report.entity';
 export { ReconciliationItem } from '../../modules/reconciliation/entities/reconciliation-item.entity';
 export { PaymentMethod } from '../../modules/payment-methods/entities/payment-method.entity';
+
+// Additional Services entities
+export { AdditionalService } from '../../modules/additional-services/entities/additional-service.entity';
+export { ServiceBooking } from '../../modules/additional-services/entities/service-booking.entity';

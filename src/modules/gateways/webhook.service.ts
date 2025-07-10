@@ -1,13 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PaymentGateway } from '../../common/enums/payment-gateway.enum';
 import { TransactionsService } from '../transactions/transactions.service';
+import { VNPayGatewayService } from './vnpay-gateway.service';
+import { OnePayGatewayService } from './onepay-gateway.service';
+import { SettingsService } from '../settings/settings.service';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
 
 @Injectable()
 export class WebhookService {
   private readonly logger = new Logger(WebhookService.name);
 
-  constructor(private readonly transactionsService: TransactionsService) {}
+  constructor(
+    private readonly transactionsService: TransactionsService,
+    private readonly vnpayGatewayService: VNPayGatewayService,
+    private readonly onePayGatewayService: OnePayGatewayService,
+    private readonly settingsService: SettingsService,
+  ) {}
 
   /**
    * Process webhook data from Stripe
@@ -39,12 +47,26 @@ export class WebhookService {
   /**
    * Process webhook data from OnePay
    * @param webhookData The webhook data from OnePay
+   * @param tenantId The tenant ID
+   * @param hotelId The hotel ID
    * @returns Processing result
    */
-  async processOnePayWebhook(webhookData: any): Promise<any> {
+  async processOnePayWebhook(webhookData: any, tenantId?: string, hotelId?: string): Promise<any> {
     this.logger.log(`Processing OnePay webhook: ${webhookData.vpc_TxnResponseCode}`);
     
     try {
+      // If tenantId and hotelId are provided, verify webhook signature
+      if (tenantId && hotelId) {
+        const settings = await this.settingsService.findByGateway(PaymentGateway.ONEPAY, tenantId, hotelId);
+        if (settings) {
+          const verificationResult = await this.onePayGatewayService.handleWebhook(settings, webhookData);
+          if (!verificationResult.success) {
+            this.logger.error(`OnePay webhook verification failed: ${verificationResult.message}`);
+            return { success: false, error: verificationResult.message };
+          }
+        }
+      }
+
       // OnePay typically uses response codes to indicate status
       if (webhookData.vpc_TxnResponseCode === '0') {
         return this.handleOnePayPaymentSuccess(webhookData);
@@ -60,12 +82,26 @@ export class WebhookService {
   /**
    * Process webhook data from VNPay
    * @param webhookData The webhook data from VNPay
+   * @param tenantId The tenant ID
+   * @param hotelId The hotel ID
    * @returns Processing result
    */
-  async processVNPayWebhook(webhookData: any): Promise<any> {
+  async processVNPayWebhook(webhookData: any, tenantId?: string, hotelId?: string): Promise<any> {
     this.logger.log(`Processing VNPay webhook: ${webhookData.vnp_ResponseCode}`);
     
     try {
+      // If tenantId and hotelId are provided, verify webhook signature
+      if (tenantId && hotelId) {
+        const settings = await this.settingsService.findByGateway(PaymentGateway.VNPAY, tenantId, hotelId);
+        if (settings) {
+          const verificationResult = await this.vnpayGatewayService.handleWebhook(settings, webhookData);
+          if (!verificationResult.success) {
+            this.logger.error(`VNPay webhook verification failed: ${verificationResult.message}`);
+            return { success: false, error: verificationResult.message };
+          }
+        }
+      }
+
       // VNPay uses response codes to indicate status
       if (webhookData.vnp_ResponseCode === '00') {
         return this.handleVNPayPaymentSuccess(webhookData);
