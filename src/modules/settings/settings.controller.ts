@@ -80,7 +80,7 @@ export class SettingsController {
     @Body() updateSettingDto: UpdatePaymentSettingDto,
     @Query('tenantId') tenantId: string,
   ): Promise<PaymentSetting> {
-    return this.settingsService.update(id, updateSettingDto, tenantId);
+    return this.settingsService.update(id, tenantId, updateSettingDto);
   }
 
   @Delete(':id')

@@ -78,7 +78,7 @@ export class SettingsService {
     return queryBuilder.getMany();
   }
 
-  async update(id: string, updateSettingDto: UpdatePaymentSettingDto, tenantId: string): Promise<PaymentSetting> {
+  async update(id: string, tenantId: string, updateSettingDto: UpdatePaymentSettingDto): Promise<PaymentSetting> {
     const setting = await this.findOne(id, tenantId);
     
     // Update setting properties

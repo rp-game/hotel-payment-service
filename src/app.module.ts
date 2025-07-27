@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from './database/database.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { GatewaysModule } from './modules/gateways/gateways.module';
 import { PaymentNatsController } from './modules/payment/payment-nats.controller';
 
 @Module({
@@ -12,6 +13,7 @@ import { PaymentNatsController } from './modules/payment/payment-nats.controller
     }),
     DatabaseModule,
     PaymentsModule,
+    GatewaysModule,
   ],
   controllers: [
     PaymentNatsController,

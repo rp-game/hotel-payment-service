@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { GatewayService } from './gateway.service';
 import { GatewayController } from './gateway.controller';
+import { GatewayNatsController } from './gateway-nats.controller';
 import { WebhookService } from './webhook.service';
 import { WebhookController } from './webhook.controller';
 import { StripeGatewayService } from './stripe-gateway.service';
@@ -11,7 +12,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
 
 @Module({
   imports: [SettingsModule, TransactionsModule],
-  controllers: [GatewayController, WebhookController],
+  controllers: [GatewayController, GatewayNatsController, WebhookController],
   providers: [GatewayService, WebhookService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
   exports: [GatewayService, WebhookService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
 })
