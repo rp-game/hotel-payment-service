@@ -825,30 +825,308 @@ export class PaymentNatsController {
   async findAllGateways(@Payload() data: any) {
     try {
       this.logger.log('Received gateway.findAll request:', data);
-      // Mock gateway data for now
+      const { tenantId, hotelId } = data;
+      
+      // Return mock gateway configurations with multi-level support
+      const mockGateways = [
+        {
+          id: '1',
+          name: 'VNPay',
+          type: 'VNPAY',
+          isEnabled: true,
+          isConfigured: true,
+          level: hotelId ? 'HOTEL' : 'CHAIN',
+          configuration: {
+            merchantId: 'VNPAY_MERCHANT_001',
+            apiKey: '***hidden***',
+            secretKey: '***hidden***',
+            environment: 'SANDBOX',
+            currencies: ['VND'],
+            supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
+          },
+          fees: {
+            percentage: 2.5,
+            fixedAmount: '5000',
+            minimumFee: '1000',
+            maximumFee: '50000',
+          },
+          statistics: {
+            totalTransactions: 1250,
+            successfulTransactions: 1188,
+            successRate: 95.04,
+            totalVolume: '125000000',
+            monthlyVolume: '45000000',
+          },
+          status: 'ACTIVE',
+          lastTestedAt: new Date().toISOString(),
+        },
+        {
+          id: '2',
+          name: 'Stripe',
+          type: 'STRIPE',
+          isEnabled: true,
+          isConfigured: true,
+          level: 'CHAIN',
+          configuration: {
+            merchantId: 'acct_1234567890',
+            apiKey: 'pk_test_***',
+            secretKey: 'sk_test_***',
+            environment: 'SANDBOX',
+            currencies: ['VND', 'USD'],
+            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
+          },
+          fees: {
+            percentage: 2.9,
+            fixedAmount: '3000',
+            minimumFee: '500',
+          },
+          statistics: {
+            totalTransactions: 890,
+            successfulTransactions: 867,
+            successRate: 97.41,
+            totalVolume: '89000000',
+            monthlyVolume: '32000000',
+          },
+          status: 'ACTIVE',
+          lastTestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        },
+        {
+          id: '3',
+          name: 'MoMo',
+          type: 'MOMO',
+          isEnabled: false,
+          isConfigured: false,
+          level: 'INHERITED',
+          inheritedFrom: 'CHAIN',
+          canOverride: true,
+          configuration: {
+            environment: 'SANDBOX',
+            currencies: ['VND'],
+            supportedMethods: ['DIGITAL_WALLET', 'QR_CODE'],
+          },
+          fees: {
+            percentage: 2.0,
+            fixedAmount: '2000',
+            minimumFee: '1000',
+          },
+          statistics: {
+            totalTransactions: 0,
+            successfulTransactions: 0,
+            successRate: 0,
+            totalVolume: '0',
+            monthlyVolume: '0',
+          },
+          status: 'INACTIVE',
+        },
+        {
+          id: '4',
+          name: 'OnePay',
+          type: 'ONEPAY',
+          isEnabled: true,
+          isConfigured: true,
+          level: hotelId ? 'HOTEL' : 'CHAIN',
+          isOverridden: !!hotelId,
+          configuration: {
+            merchantId: 'ONEPAY_MERCHANT_001',
+            apiKey: 'op_test_***',
+            environment: 'PRODUCTION',
+            currencies: ['VND'],
+            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
+          },
+          fees: {
+            percentage: 2.8,
+            fixedAmount: '4000',
+            minimumFee: '1500',
+            maximumFee: '100000',
+          },
+          statistics: {
+            totalTransactions: 567,
+            successfulTransactions: 532,
+            successRate: 93.83,
+            totalVolume: '67000000',
+            monthlyVolume: '25000000',
+          },
+          status: 'ACTIVE',
+          lastTestedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+        },
+      ];
+
       return {
         success: true,
-        data: [
-          {
-            id: '1',
-            name: 'VNPay',
-            gateway: 'vnpay',
-            status: 'ACTIVE',
-            configuredAt: '2025-01-01T00:00:00Z',
-            tenantId: data.tenantId
-          },
-          {
-            id: '2',
-            name: 'Stripe',
-            gateway: 'stripe',
-            status: 'ACTIVE',
-            configuredAt: '2025-01-01T00:00:00Z',
-            tenantId: data.tenantId
-          }
-        ]
+        data: mockGateways
       };
     } catch (error) {
       this.logger.error(`Failed to get gateways: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('gateway.findHotel')
+  async findHotelGateways(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.findHotel request:', data);
+      const { tenantId, hotelId } = data;
+      
+      // Return mock hotel-level gateway configurations
+      const mockHotelGateways = [
+        {
+          id: '1',
+          name: 'VNPay Hotel Config',
+          type: 'VNPAY',
+          isEnabled: true,
+          isConfigured: true,
+          level: 'HOTEL',
+          isOverridden: true,
+          configuration: {
+            merchantId: 'VNPAY_HOTEL_001',
+            environment: 'PRODUCTION',
+            currencies: ['VND'],
+            supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
+            webhook: `http://webhook-gateway:3000/webhooks/vnpay/${tenantId}/${hotelId}`,
+          },
+          fees: {
+            percentage: 2.4,
+            fixedAmount: '4500',
+            minimumFee: '1200',
+            maximumFee: '45000',
+          },
+          statistics: {
+            totalTransactions: 1250,
+            successfulTransactions: 1188,
+            successRate: 95.04,
+            totalVolume: '125000000',
+            monthlyVolume: '45000000',
+          },
+          webhookUrls: {
+            primary: `http://webhook-gateway:3000/webhooks/vnpay/${tenantId}/${hotelId}`,
+            legacy: `http://webhook-gateway:3000/webhooks/vnpay?tenantId=${tenantId}&hotelId=${hotelId}`,
+          },
+          status: 'ACTIVE',
+          lastTestedAt: new Date().toISOString(),
+        },
+        {
+          id: '2',
+          name: 'Stripe',
+          type: 'STRIPE',
+          isEnabled: true,
+          isConfigured: true,
+          level: 'INHERITED',
+          inheritedFrom: 'CHAIN',
+          canOverride: true,
+          configuration: {
+            merchantId: 'acct_chain_123',
+            environment: 'PRODUCTION',
+            currencies: ['VND', 'USD'],
+            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
+            webhook: `http://webhook-gateway:3000/webhooks/stripe/${tenantId}/${hotelId}`,
+          },
+          fees: {
+            percentage: 2.7,
+            fixedAmount: '2500',
+            minimumFee: '500',
+          },
+          statistics: {
+            totalTransactions: 890,
+            successfulTransactions: 867,
+            successRate: 97.41,
+            totalVolume: '89000000',
+            monthlyVolume: '32000000',
+          },
+          webhookUrls: {
+            primary: `http://webhook-gateway:3000/webhooks/stripe/${tenantId}/${hotelId}`,
+            legacy: `http://webhook-gateway:3000/webhooks/stripe?tenantId=${tenantId}&hotelId=${hotelId}`,
+          },
+          status: 'ACTIVE',
+          lastTestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        },
+      ];
+
+      return {
+        success: true,
+        data: mockHotelGateways
+      };
+    } catch (error) {
+      this.logger.error(`Failed to get hotel gateways: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('gateway.findChain')
+  async findChainGateways(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.findChain request:', data);
+      const { tenantId, chainId } = data;
+      
+      // Return mock chain-level gateway configurations
+      const mockChainGateways = [
+        {
+          id: '1',
+          name: 'VNPay Chain Config',
+          type: 'VNPAY',
+          isEnabled: true,
+          isConfigured: true,
+          level: 'CHAIN',
+          configuration: {
+            merchantId: 'VNPAY_CHAIN_001',
+            environment: 'PRODUCTION',
+            currencies: ['VND'],
+            supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
+          },
+          fees: {
+            percentage: 2.3,
+            fixedAmount: '4000',
+            minimumFee: '1000',
+          },
+          statistics: {
+            totalTransactions: 5000,
+            successfulTransactions: 4750,
+            successRate: 95.0,
+            totalVolume: '500000000',
+            monthlyVolume: '150000000',
+          },
+          status: 'ACTIVE',
+        },
+        {
+          id: '2',
+          name: 'Stripe Chain Config',
+          type: 'STRIPE',
+          isEnabled: true,
+          isConfigured: true,
+          level: 'CHAIN',
+          configuration: {
+            merchantId: 'acct_chain_123',
+            environment: 'PRODUCTION',
+            currencies: ['VND', 'USD', 'EUR'],
+            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
+          },
+          fees: {
+            percentage: 2.7,
+            fixedAmount: '2500',
+            minimumFee: '500',
+          },
+          statistics: {
+            totalTransactions: 3500,
+            successfulTransactions: 3395,
+            successRate: 97.0,
+            totalVolume: '350000000',
+            monthlyVolume: '120000000',
+          },
+          status: 'ACTIVE',
+        },
+      ];
+
+      return {
+        success: true,
+        data: mockChainGateways
+      };
+    } catch (error) {
+      this.logger.error(`Failed to get chain gateways: ${error.message}`, error.stack);
       return {
         success: false,
         error: error.message
@@ -960,7 +1238,7 @@ export class PaymentNatsController {
     }
 
     try {
-      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId || '');
       
       if (payments.length === 0) {
         this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
@@ -972,7 +1250,7 @@ export class PaymentNatsController {
       const updatedPayment = await this.paymentService.updateStatus(
         payment.id,
         PaymentStatus.COMPLETED,
-        tenantId
+        tenantId || ''
       );
 
       this.logger.log(`Stripe payment success processed for transaction ${transactionId}`, {
@@ -1000,7 +1278,7 @@ export class PaymentNatsController {
     }
 
     try {
-      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId || '');
       
       if (payments.length === 0) {
         this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
@@ -1012,7 +1290,7 @@ export class PaymentNatsController {
       const updatedPayment = await this.paymentService.updateStatus(
         payment.id,
         PaymentStatus.FAILED,
-        tenantId
+        tenantId || ''
       );
 
       this.logger.log(`Stripe payment failure processed for transaction ${transactionId}`, {
@@ -1041,7 +1319,7 @@ export class PaymentNatsController {
     }
 
     try {
-      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId || '');
       
       if (payments.length === 0) {
         this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
@@ -1053,7 +1331,7 @@ export class PaymentNatsController {
       const updatedPayment = await this.paymentService.updateStatus(
         payment.id,
         PaymentStatus.REFUNDED,
-        tenantId
+        tenantId || ''
       );
 
       this.logger.log(`Stripe refund processed for transaction ${transactionId}`, {
