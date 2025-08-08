@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual, LessThan } from 'typeorm';
+import { Repository, MoreThanOrEqual, LessThan, Like } from 'typeorm';
 import { Invoice } from './entities/invoice.entity';
 import { InvoiceItem } from './entities/invoice-item.entity';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -181,6 +181,74 @@ export class InvoicesService {
     return this.invoiceRepository.save(invoice);
   }
 
+  async createManualInvoice(createInvoiceDto: CreateInvoiceDto): Promise<Invoice> {
+    // Set default due date to 30 days from now if not provided
+    if (!createInvoiceDto.dueDate) {
+      const dueDate = new Date();
+      dueDate.setDate(dueDate.getDate() + 30);
+      createInvoiceDto.dueDate = dueDate;
+    }
+    
+    // Generate invoice number with MANUAL prefix
+    const invoiceNumber = await this.generateManualInvoiceNumber(createInvoiceDto.tenantId, createInvoiceDto.hotelId);
+    
+    // First create the invoice without items
+    const invoice = this.invoiceRepository.create({
+      ...createInvoiceDto,
+      invoiceNumber,
+      subtotal: 0,
+      taxAmount: 0,
+      taxRate: createInvoiceDto.taxRate || 0,
+      discount: createInvoiceDto.discount || 0,
+      total: 0,
+      status: InvoiceStatus.DRAFT,
+      paymentStatus: InvoiceStatus.DRAFT,
+    });
+    
+    // Save invoice first to get the ID
+    const savedInvoice = await this.invoiceRepository.save(invoice);
+    
+    // Calculate totals and create items
+    let subtotal = 0;
+    let taxAmount = 0;
+    
+    const items: InvoiceItem[] = [];
+    for (const item of createInvoiceDto.items) {
+      const itemSubtotal = item.quantity * item.unitPrice - (item.discount || 0);
+      const itemTaxAmount = itemSubtotal * (item.taxRate || createInvoiceDto.taxRate || 0) / 100;
+      
+      subtotal += itemSubtotal;
+      taxAmount += itemTaxAmount;
+      
+      const invoiceItem = this.invoiceItemRepository.create({
+        ...item,
+        subtotal: itemSubtotal,
+        taxAmount: itemTaxAmount,
+        total: itemSubtotal + itemTaxAmount,
+        tenantId: createInvoiceDto.tenantId,
+        hotelId: createInvoiceDto.hotelId,
+        invoiceId: savedInvoice.id,
+        invoice: savedInvoice,
+      });
+      
+      items.push(invoiceItem);
+    }
+    
+    // Save invoice items
+    await this.invoiceItemRepository.save(items);
+    
+    // Update invoice totals
+    savedInvoice.subtotal = subtotal;
+    savedInvoice.taxAmount = taxAmount;
+    savedInvoice.total = subtotal + taxAmount - (createInvoiceDto.discount || 0);
+    
+    // Save the updated totals
+    await this.invoiceRepository.save(savedInvoice);
+    
+    // Return invoice with items loaded
+    return this.findOne(savedInvoice.id, createInvoiceDto.tenantId);
+  }
+
   private async generateInvoiceNumber(tenantId: string, hotelId: string): Promise<string> {
     // Get current date
     const now = new Date();
@@ -200,5 +268,25 @@ export class InvoicesService {
     
     // Generate invoice number: INV-{TENANT}-{HOTEL}-{YEAR}{MONTH}-{COUNT+1}
     return `INV-${tenantId.substring(0, 4)}-${hotelId.substring(0, 4)}-${year}${month}-${(count + 1).toString().padStart(4, '0')}`;
+  }
+
+  private async generateManualInvoiceNumber(tenantId: string, hotelId: string): Promise<string> {
+    // Get current date
+    const now = new Date();
+    const year = now.getFullYear().toString();
+    const month = (now.getMonth() + 1).toString().padStart(2, '0');
+    
+    // Get count of manual invoices for this tenant and hotel in current month (invoices with MANUAL prefix)
+    const count = await this.invoiceRepository.count({
+      where: {
+        tenantId,
+        hotelId,
+        invoiceNumber: Like('MANUAL-%'),
+        createdAt: MoreThanOrEqual(new Date(`${year}-${month}-01`)),
+      },
+    });
+    
+    // Generate manual invoice number: MANUAL-{TENANT}-{HOTEL}-{YEAR}{MONTH}-{COUNT+1}
+    return `MANUAL-${tenantId.substring(0, 4)}-${hotelId.substring(0, 4)}-${year}${month}-${(count + 1).toString().padStart(4, '0')}`;
   }
 }

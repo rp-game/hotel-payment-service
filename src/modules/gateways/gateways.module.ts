@@ -4,6 +4,7 @@ import { GatewayController } from './gateway.controller';
 import { GatewayNatsController } from './gateway-nats.controller';
 import { WebhookService } from './webhook.service';
 import { WebhookController } from './webhook.controller';
+import { WebhookSecurityService } from './webhook-security.service';
 import { StripeGatewayService } from './stripe-gateway.service';
 import { VNPayGatewayService } from './vnpay-gateway.service';
 import { OnePayGatewayService } from './onepay-gateway.service';
@@ -13,7 +14,7 @@ import { TransactionsModule } from '../transactions/transactions.module';
 @Module({
   imports: [SettingsModule, TransactionsModule],
   controllers: [GatewayController, GatewayNatsController, WebhookController],
-  providers: [GatewayService, WebhookService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
-  exports: [GatewayService, WebhookService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
+  providers: [GatewayService, WebhookService, WebhookSecurityService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
+  exports: [GatewayService, WebhookService, WebhookSecurityService, StripeGatewayService, VNPayGatewayService, OnePayGatewayService],
 })
 export class GatewaysModule {}

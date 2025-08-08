@@ -21,98 +21,100 @@ export class GatewayNatsController {
       // Get all payment settings (which represent configured gateways)
       const gateways = await this.settingsService.findAll(data.tenantId, data.hotelId);
       
-      // Transform to match frontend PaymentGateway interface
-      const transformedGateways = gateways.map(gateway => ({
-        id: gateway.id,
-        name: this.getGatewayDisplayName(gateway.gatewayType),
-        type: gateway.gatewayType,
-        isEnabled: gateway.isActive,
-        isConfigured: !!(gateway.merchantId && gateway.apiKey && gateway.secretKey),
-        configuration: {
-          merchantId: gateway.merchantId,
-          apiKey: gateway.apiKey,
-          secretKey: gateway.secretKey,
-          webhook: gateway.webhookUrl,
-          environment: gateway.configuration?.environment || 'SANDBOX',
-          currencies: gateway.configuration?.currencies || ['VND'],
-          supportedMethods: gateway.paymentMethods || [],
+      // Define all available gateways
+      const availableGateways = [
+        {
+          type: 'VNPAY',
+          name: 'VNPay',
+          defaultConfig: {
+            environment: 'SANDBOX',
+            currencies: ['VND'],
+            supportedMethods: ['QR_CODE', 'INTERNET_BANKING', 'VISA', 'MASTERCARD'],
+          },
+          defaultFees: { percentage: 2.5, fixedAmount: '0', minimumFee: '1000' },
         },
-        fees: {
-          percentage: gateway.configuration?.feePercentage || 2.5,
-          fixedAmount: gateway.configuration?.fixedAmount || '0',
-          minimumFee: gateway.configuration?.minimumFee || '1000',
-          maximumFee: gateway.configuration?.maximumFee,
+        {
+          type: 'ONEPAY',
+          name: 'OnePay', 
+          defaultConfig: {
+            environment: 'SANDBOX',
+            currencies: ['VND'],
+            supportedMethods: ['CREDIT_CARD', 'ATM_CARD', 'INTERNET_BANKING'],
+          },
+          defaultFees: { percentage: 3.0, fixedAmount: '0', minimumFee: '1000' },
         },
-        statistics: {
-          totalTransactions: 0, // TODO: Calculate from actual data
-          successfulTransactions: 0,
-          successRate: 0,
-          totalVolume: '0',
-          monthlyVolume: '0',
-        },
-        lastTestedAt: gateway.configuration?.lastTestedAt,
-        status: gateway.isActive ? 'ACTIVE' : 'INACTIVE',
-      }));
+      ];
 
-      // Add default gateways if none exist
-      if (transformedGateways.length === 0) {
-        const defaultGateways = [
-          {
-            id: 'vnpay-default',
-            name: 'VNPay',
-            type: 'VNPAY',
-            isEnabled: false,
-            isConfigured: false,
-            configuration: {
-              environment: 'SANDBOX',
-              currencies: ['VND'],
-              supportedMethods: ['QR_CODE', 'INTERNET_BANKING', 'VISA', 'MASTERCARD'],
-            },
-            fees: {
-              percentage: 2.5,
-              fixedAmount: '0',
-              minimumFee: '1000',
-            },
-            statistics: {
-              totalTransactions: 0,
-              successfulTransactions: 0,
-              successRate: 0,
-              totalVolume: '0',
-              monthlyVolume: '0',
-            },
-            status: 'INACTIVE',
-          },
-          {
-            id: 'onepay-default',
-            name: 'OnePay',
-            type: 'ONEPAY',
-            isEnabled: false,
-            isConfigured: false,
-            configuration: {
-              environment: 'SANDBOX',
-              currencies: ['VND'],
-              supportedMethods: ['CREDIT_CARD', 'ATM_CARD', 'INTERNET_BANKING'],
-            },
-            fees: {
-              percentage: 3.0,
-              fixedAmount: '0',
-              minimumFee: '1000',
-            },
-            statistics: {
-              totalTransactions: 0,
-              successfulTransactions: 0,
-              successRate: 0,
-              totalVolume: '0',
-              monthlyVolume: '0',
-            },
-            status: 'INACTIVE',
-          },
-        ];
+      // Create a map of configured gateways by type
+      const configuredGatewayMap = new Map();
+      gateways.forEach(gateway => {
+        configuredGatewayMap.set(gateway.gatewayType, gateway);
+      });
+
+      // Build final gateway list - merge configured with defaults
+      const finalGateways = availableGateways.map(availableGateway => {
+        const configuredGateway = configuredGatewayMap.get(availableGateway.type);
         
-        return { data: defaultGateways };
-      }
+        if (configuredGateway) {
+          // Use configured gateway data
+          return {
+            id: configuredGateway.id,
+            name: availableGateway.name,
+            type: availableGateway.type,
+            isEnabled: configuredGateway.isActive,
+            isConfigured: !!(configuredGateway.merchantId && configuredGateway.apiKey && configuredGateway.secretKey),
+            configuration: {
+              merchantId: configuredGateway.merchantId,
+              apiKey: configuredGateway.apiKey,
+              secretKey: configuredGateway.secretKey,
+              webhook: configuredGateway.webhookUrl,
+              environment: configuredGateway.configuration?.environment || availableGateway.defaultConfig.environment,
+              currencies: configuredGateway.configuration?.currencies || availableGateway.defaultConfig.currencies,
+              supportedMethods: configuredGateway.paymentMethods || availableGateway.defaultConfig.supportedMethods,
+            },
+            fees: {
+              percentage: configuredGateway.configuration?.feePercentage || availableGateway.defaultFees.percentage,
+              fixedAmount: configuredGateway.configuration?.fixedAmount || availableGateway.defaultFees.fixedAmount,
+              minimumFee: configuredGateway.configuration?.minimumFee || availableGateway.defaultFees.minimumFee,
+              maximumFee: configuredGateway.configuration?.maximumFee,
+            },
+            statistics: {
+              totalTransactions: 0, // TODO: Calculate from actual data
+              successfulTransactions: 0,
+              successRate: 0,
+              totalVolume: '0',
+              monthlyVolume: '0',
+            },
+            lastTestedAt: configuredGateway.configuration?.lastTestedAt,
+            status: configuredGateway.isActive ? 'ACTIVE' : 'INACTIVE',
+          };
+        } else {
+          // Use default gateway data
+          return {
+            id: `${availableGateway.type.toLowerCase()}-default`,
+            name: availableGateway.name,
+            type: availableGateway.type,
+            isEnabled: false,
+            isConfigured: false,
+            configuration: {
+              ...availableGateway.defaultConfig,
+            },
+            fees: {
+              ...availableGateway.defaultFees,
+            },
+            statistics: {
+              totalTransactions: 0,
+              successfulTransactions: 0,
+              successRate: 0,
+              totalVolume: '0',
+              monthlyVolume: '0',
+            },
+            status: 'INACTIVE',
+          };
+        }
+      });
 
-      return { data: transformedGateways };
+      return { data: finalGateways };
     } catch (error) {
       this.logger.error(`Failed to get payment gateways: ${error.message}`, error.stack);
       throw error;
@@ -133,7 +135,14 @@ export class GatewayNatsController {
 
       // Check if this is a default gateway (needs to be created)
       if (data.id.includes('-default')) {
-        const gatewayType = data.id.includes('vnpay') ? PaymentGateway.VNPAY : PaymentGateway.ONEPAY;
+        let gatewayType: PaymentGateway;
+        if (data.id.includes('vnpay')) {
+          gatewayType = PaymentGateway.VNPAY;
+        } else if (data.id.includes('momo')) {
+          gatewayType = PaymentGateway.MOMO;
+        } else {
+          gatewayType = PaymentGateway.ONEPAY;
+        }
         
         const createData = {
           tenantId: data.tenantId,
@@ -267,6 +276,8 @@ export class GatewayNatsController {
     switch (gatewayType) {
       case PaymentGateway.VNPAY:
         return 'VNPay';
+      case PaymentGateway.MOMO:
+        return 'MoMo';
       case PaymentGateway.ONEPAY:
         return 'OnePay';
       case PaymentGateway.STRIPE:

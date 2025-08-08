@@ -5,12 +5,16 @@ import { Payment } from './entities/payment.entity';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
+import { InvoicesService } from '../invoices/invoices.service';
+import { TransactionsService } from '../transactions/transactions.service';
 
 @Injectable()
 export class PaymentsService {
   constructor(
     @InjectRepository(Payment)
     private readonly paymentRepository: Repository<Payment>,
+    private readonly invoicesService: InvoicesService,
+    private readonly transactionsService: TransactionsService,
   ) {}
 
   async create(createPaymentDto: CreatePaymentDto): Promise<Payment> {
@@ -137,102 +141,250 @@ export class PaymentsService {
   }
 
   async getStats(params: any) {
-    const { tenantId, hotelId, startDate, endDate } = params;
-    
-    // Mock payment stats data
-    return {
-      success: true,
-      data: {
-        totalPayments: 156,
-        totalAmount: 280000000,
-        completedPayments: 140,
-        completedAmount: 252000000,
-        pendingPayments: 10,
-        pendingAmount: 18000000,
-        failedPayments: 6,
-        failedAmount: 10000000,
-        averagePaymentAmount: 1794871,
-        paymentMethods: {
-          stripe: { count: 85, amount: 153000000 },
-          vnpay: { count: 45, amount: 81000000 },
-          cash: { count: 26, amount: 46000000 }
-        },
-        period: { startDate, endDate },
-        tenantId,
-        hotelId
+    try {
+      const { tenantId, hotelId, startDate, endDate } = params;
+      
+      // Get real data from transactions service
+      const transactions = await this.transactionsService.findAll(tenantId, hotelId);
+      
+      // Filter by date range if provided
+      let filteredTransactions = transactions;
+      if (startDate) {
+        filteredTransactions = filteredTransactions.filter(t => 
+          new Date(t.createdAt) >= new Date(startDate)
+        );
       }
-    };
-  }
-
-  async findAllInvoices(params: any) {
-    const { tenantId, hotelId, page = 1, limit = 10 } = params;
-    
-    // Mock invoice data
-    return {
-      success: true,
-      data: [
-        {
-          id: '1',
-          invoiceNumber: 'INV-2025-001',
-          bookingId: 'booking-1',
-          guestName: 'Nguyen Van A',
-          amount: 2500000,
-          tax: 250000,
-          totalAmount: 2750000,
-          status: 'PAID',
-          paymentStatus: 'COMPLETED',
-          dueDate: '2025-07-15',
-          issuedDate: '2025-07-01',
-          tenantId,
-          hotelId
-        },
-        {
-          id: '2', 
-          invoiceNumber: 'INV-2025-002',
-          bookingId: 'booking-2',
-          guestName: 'Tran Thi B',
-          amount: 1800000,
-          tax: 180000,
-          totalAmount: 1980000,
-          status: 'PENDING',
-          paymentStatus: 'PENDING',
-          dueDate: '2025-07-20',
-          issuedDate: '2025-07-05',
+      if (endDate) {
+        filteredTransactions = filteredTransactions.filter(t => 
+          new Date(t.createdAt) <= new Date(endDate)
+        );
+      }
+      
+      // Calculate stats from real data
+      const totalPayments = filteredTransactions.length;
+      const totalAmount = filteredTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
+      
+      const completedTransactions = filteredTransactions.filter(t => t.status === 'COMPLETED');
+      const completedPayments = completedTransactions.length;
+      const completedAmount = completedTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
+      
+      const pendingTransactions = filteredTransactions.filter(t => t.status === 'PENDING');
+      const pendingPayments = pendingTransactions.length;
+      const pendingAmount = pendingTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
+      
+      const failedTransactions = filteredTransactions.filter(t => t.status === 'FAILED');
+      const failedPayments = failedTransactions.length;
+      const failedAmount = failedTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
+      
+      const averagePaymentAmount = totalPayments > 0 ? Math.round(totalAmount / totalPayments) : 0;
+      
+      // Calculate payment methods breakdown
+      const paymentMethods = {};
+      filteredTransactions.forEach(transaction => {
+        const method = transaction.method;
+        if (!paymentMethods[method]) {
+          paymentMethods[method] = { count: 0, amount: 0 };
+        }
+        paymentMethods[method].count++;
+        paymentMethods[method].amount += Number(transaction.amount);
+      });
+      
+      return {
+        success: true,
+        data: {
+          totalPayments,
+          totalAmount,
+          completedPayments,
+          completedAmount,
+          pendingPayments,
+          pendingAmount,
+          failedPayments,
+          failedAmount,
+          averagePaymentAmount,
+          paymentMethods,
+          period: { startDate, endDate },
           tenantId,
           hotelId
         }
-      ],
-      total: 45,
-      page,
-      limit
-    };
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message,
+        data: {
+          totalPayments: 0,
+          totalAmount: 0,
+          completedPayments: 0,
+          completedAmount: 0,
+          pendingPayments: 0,
+          pendingAmount: 0,
+          failedPayments: 0,
+          failedAmount: 0,
+          averagePaymentAmount: 0,
+          paymentMethods: {},
+          period: { startDate: params.startDate, endDate: params.endDate },
+          tenantId: params.tenantId,
+          hotelId: params.hotelId
+        }
+      };
+    }
+  }
+
+  async findAllInvoices(params: any) {
+    try {
+      const { tenantId, hotelId, page = 1, limit = 10, status, guestName, dateFrom, dateTo } = params;
+      
+      // Use the real invoices service to get data from database
+      const invoices = await this.invoicesService.findAll(tenantId, hotelId);
+      
+      // Apply filters
+      let filteredInvoices = invoices;
+      
+      if (status) {
+        filteredInvoices = filteredInvoices.filter(invoice => 
+          invoice.status === status || invoice.paymentStatus === status
+        );
+      }
+      
+      if (guestName) {
+        filteredInvoices = filteredInvoices.filter(invoice => 
+          invoice.customerName?.toLowerCase().includes(guestName.toLowerCase())
+        );
+      }
+      
+      if (dateFrom) {
+        filteredInvoices = filteredInvoices.filter(invoice => 
+          new Date(invoice.issuedAt) >= new Date(dateFrom)
+        );
+      }
+      
+      if (dateTo) {
+        filteredInvoices = filteredInvoices.filter(invoice => 
+          new Date(invoice.issuedAt) <= new Date(dateTo)
+        );
+      }
+      
+      // Apply pagination
+      const total = filteredInvoices.length;
+      const startIndex = (page - 1) * limit;
+      const paginatedInvoices = filteredInvoices.slice(startIndex, startIndex + limit);
+      
+      // Transform data to match expected format
+      const transformedData = paginatedInvoices.map(invoice => ({
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        bookingId: invoice.bookingId,
+        customerId: invoice.customerId,
+        guestName: invoice.customerName,
+        customerName: invoice.customerName,
+        customerAddress: invoice.customerAddress,
+        customerTaxCode: invoice.customerTaxCode,
+        amount: Number(invoice.subtotal),
+        subtotal: Number(invoice.subtotal),
+        tax: Number(invoice.taxAmount),
+        taxAmount: Number(invoice.taxAmount),
+        taxRate: Number(invoice.taxRate),
+        discount: Number(invoice.discount),
+        totalAmount: Number(invoice.total),
+        total: Number(invoice.total),
+        currency: invoice.currency,
+        status: invoice.status,
+        paymentStatus: invoice.paymentStatus,
+        dueDate: invoice.dueDate?.toISOString().split('T')[0],
+        issuedDate: invoice.issuedAt?.toISOString().split('T')[0],
+        issuedAt: invoice.issuedAt,
+        paidAt: invoice.paidAt,
+        notes: invoice.notes,
+        tenantId: invoice.tenantId,
+        hotelId: invoice.hotelId,
+        createdAt: invoice.createdAt,
+        updatedAt: invoice.updatedAt,
+      }));
+      
+      return {
+        success: true,
+        data: transformedData,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+    } catch (error) {
+      const { page = 1, limit = 10 } = params || {};
+      return {
+        success: false,
+        error: error.message,
+        data: [],
+        total: 0,
+        page,
+        limit,
+      };
+    }
   }
 
   async findOneInvoice(params: any) {
-    const { id, tenantId, hotelId } = params;
-    
-    return {
-      success: true,
-      data: {
-        id,
-        invoiceNumber: 'INV-2025-001',
-        bookingId: 'booking-1',
-        guestName: 'Nguyen Van A',
-        amount: 2500000,
-        tax: 250000,
-        totalAmount: 2750000,
-        status: 'PAID',
-        paymentStatus: 'COMPLETED',
-        dueDate: '2025-07-15',
-        issuedDate: '2025-07-01',
-        items: [
-          { description: 'Room charge', amount: 2000000, tax: 200000 },
-          { description: 'Service charge', amount: 500000, tax: 50000 }
-        ],
-        tenantId,
-        hotelId
-      }
-    };
+    try {
+      const { id, tenantId, hotelId } = params;
+      
+      // Use the real invoices service to get data from database
+      const invoice = await this.invoicesService.findOne(id, tenantId);
+      
+      // Transform data to match expected format
+      const transformedData = {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        bookingId: invoice.bookingId,
+        customerId: invoice.customerId,
+        guestName: invoice.customerName,
+        customerName: invoice.customerName,
+        customerAddress: invoice.customerAddress,
+        customerTaxCode: invoice.customerTaxCode,
+        amount: Number(invoice.subtotal),
+        subtotal: Number(invoice.subtotal),
+        tax: Number(invoice.taxAmount),
+        taxAmount: Number(invoice.taxAmount),
+        taxRate: Number(invoice.taxRate),
+        discount: Number(invoice.discount),
+        totalAmount: Number(invoice.total),
+        total: Number(invoice.total),
+        currency: invoice.currency,
+        status: invoice.status,
+        paymentStatus: invoice.paymentStatus,
+        dueDate: invoice.dueDate?.toISOString().split('T')[0],
+        issuedDate: invoice.issuedAt?.toISOString().split('T')[0],
+        issuedAt: invoice.issuedAt,
+        paidAt: invoice.paidAt,
+        notes: invoice.notes,
+        tenantId: invoice.tenantId,
+        hotelId: invoice.hotelId,
+        createdAt: invoice.createdAt,
+        updatedAt: invoice.updatedAt,
+        items: invoice.items?.map(item => ({
+          id: item.id,
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: Number(item.unitPrice),
+          amount: Number(item.subtotal),
+          subtotal: Number(item.subtotal),
+          tax: Number(item.taxAmount),
+          taxAmount: Number(item.taxAmount),
+          taxRate: Number(item.taxRate),
+          discount: Number(item.discount),
+          total: Number(item.total),
+        })) || [],
+      };
+      
+      return {
+        success: true,
+        data: transformedData,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message,
+        data: null,
+      };
+    }
   }
 
   async createInvoice(data: any) {
@@ -251,6 +403,61 @@ export class PaymentsService {
         hotelId
       }
     };
+  }
+
+  async createManualInvoice(data: any) {
+    try {
+      // Use the real invoices service to create manual invoice
+      const invoice = await this.invoicesService.createManualInvoice(data);
+      
+      // Transform data to match expected format
+      const transformedData = {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        bookingId: invoice.bookingId,
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        customerAddress: invoice.customerAddress,
+        customerTaxCode: invoice.customerTaxCode,
+        subtotal: Number(invoice.subtotal),
+        taxAmount: Number(invoice.taxAmount),
+        taxRate: Number(invoice.taxRate),
+        discount: Number(invoice.discount),
+        total: Number(invoice.total),
+        currency: invoice.currency,
+        status: invoice.status,
+        paymentStatus: invoice.paymentStatus,
+        dueDate: invoice.dueDate?.toISOString().split('T')[0],
+        issuedAt: invoice.issuedAt,
+        notes: invoice.notes,
+        tenantId: invoice.tenantId,
+        hotelId: invoice.hotelId,
+        createdAt: invoice.createdAt,
+        updatedAt: invoice.updatedAt,
+        items: invoice.items?.map(item => ({
+          id: item.id,
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: Number(item.unitPrice),
+          subtotal: Number(item.subtotal),
+          taxAmount: Number(item.taxAmount),
+          taxRate: Number(item.taxRate),
+          discount: Number(item.discount),
+          total: Number(item.total),
+        })) || [],
+      };
+      
+      return {
+        success: true,
+        data: transformedData,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message,
+        data: null,
+      };
+    }
   }
 
   async updateInvoice(params: any) {
@@ -280,45 +487,88 @@ export class PaymentsService {
   }
 
   async findAllTransactions(params: any) {
-    const { tenantId, hotelId, page = 1, limit = 10 } = params;
-    
-    // Mock transaction data
-    return {
-      success: true,
-      data: [
-        {
-          id: '1',
-          transactionId: 'TXN-2025-001',
-          paymentId: 'payment-1',
-          gatewayTransactionId: 'stripe_1234567890',
-          amount: 2500000,
-          currency: 'VND',
-          status: 'COMPLETED',
-          gateway: 'stripe',
-          gatewayResponse: '{"status":"succeeded","id":"pi_1234567890"}',
-          processedAt: '2025-07-01T10:30:00Z',
-          tenantId,
-          hotelId
-        },
-        {
-          id: '2',
-          transactionId: 'TXN-2025-002',
-          paymentId: 'payment-2',
-          gatewayTransactionId: 'vnpay_0987654321',
-          amount: 1800000,
-          currency: 'VND',
-          status: 'PENDING',
-          gateway: 'vnpay',
-          gatewayResponse: '{"status":"pending","id":"vnp_0987654321"}',
-          processedAt: '2025-07-05T14:15:00Z',
-          tenantId,
-          hotelId
-        }
-      ],
-      total: 67,
-      page,
-      limit
-    };
+    try {
+      const { tenantId, hotelId, page = 1, limit = 10, status, gateway, dateFrom, dateTo } = params;
+      
+      // Use the real transactions service to get data from database
+      const transactions = await this.transactionsService.findAll(tenantId, hotelId);
+      
+      // Apply filters
+      let filteredTransactions = transactions;
+      
+      if (status) {
+        filteredTransactions = filteredTransactions.filter(transaction => 
+          transaction.status === status
+        );
+      }
+      
+      if (gateway) {
+        filteredTransactions = filteredTransactions.filter(transaction => 
+          transaction.method === gateway
+        );
+      }
+      
+      if (dateFrom) {
+        filteredTransactions = filteredTransactions.filter(transaction => 
+          new Date(transaction.createdAt) >= new Date(dateFrom)
+        );
+      }
+      
+      if (dateTo) {
+        filteredTransactions = filteredTransactions.filter(transaction => 
+          new Date(transaction.createdAt) <= new Date(dateTo)
+        );
+      }
+      
+      // Apply pagination
+      const total = filteredTransactions.length;
+      const startIndex = (page - 1) * limit;
+      const paginatedTransactions = filteredTransactions.slice(startIndex, startIndex + limit);
+      
+      // Transform data to match expected format
+      const transformedData = paginatedTransactions.map(transaction => ({
+        id: transaction.id,
+        transactionId: transaction.transactionReference,
+        paymentId: transaction.paymentId,
+        invoiceId: transaction.invoiceId,
+        gatewayTransactionId: transaction.gatewayTransactionId,
+        amount: Number(transaction.amount),
+        currency: transaction.currency,
+        type: transaction.type,
+        method: transaction.method,
+        status: transaction.status,
+        gateway: transaction.method, // Map method to gateway for backward compatibility
+        gatewayResponse: transaction.gatewayResponse,
+        transactionReference: transaction.transactionReference,
+        processedAt: transaction.updatedAt?.toISOString(), // Use updatedAt as processed timestamp
+        processedBy: transaction.processedBy,
+        notes: transaction.notes,
+        metadata: transaction.metadata,
+        tenantId: transaction.tenantId,
+        hotelId: transaction.hotelId,
+        createdAt: transaction.createdAt,
+        updatedAt: transaction.updatedAt,
+      }));
+      
+      return {
+        success: true,
+        data: transformedData,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+    } catch (error) {
+      const { page = 1, limit = 10 } = params || {};
+      return {
+        success: false,
+        error: error.message,
+        data: [],
+        total: 0,
+        page,
+        limit,
+      };
+    }
   }
 
   async findOneTransaction(params: any) {

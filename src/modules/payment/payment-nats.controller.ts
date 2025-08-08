@@ -15,112 +15,218 @@ export class PaymentNatsController {
   async createPayment(@Payload() data: {
     tenantId: string;
     hotelId: string;
-    bookingId: string;
+    bookingId?: string;
     amount: number;
-    paymentMethod: any;
-    description: string;
-    currency?: string;
+    currency: string;
+    paymentMethod: 'CREDIT_CARD' | 'DEBIT_CARD' | 'BANK_TRANSFER' | 'CASH' | 'DIGITAL_WALLET';
+    gatewayType: 'VNPAY' | 'ONEPAY' | 'MOMO' | 'MANUAL';
+    customerInfo: {
+      email: string;
+      name: string;
+      phone?: string;
+    };
+    orderInfo: string;
+    returnUrl?: string;
+    cancelUrl?: string;
+    ipAddress?: string;
+    metadata?: any;
   }) {
     try {
       this.logger.log(`Creating payment for booking ${data.bookingId}, amount: ${data.amount}`);
+      
+      if (!data.tenantId || !data.hotelId || !data.amount || !data.customerInfo?.email) {
+        return {
+          success: false,
+          error: 'tenantId, hotelId, amount, and customerInfo.email are required'
+        };
+      }
+      
+      // Map contract payment method to internal enum
+      let internalPaymentMethod;
+      switch (data.paymentMethod) {
+        case 'CREDIT_CARD':
+          internalPaymentMethod = PaymentMethod.CREDIT_CARD;
+          break;
+        case 'DEBIT_CARD':
+          internalPaymentMethod = PaymentMethod.DEBIT_CARD;
+          break;
+        case 'BANK_TRANSFER':
+          internalPaymentMethod = PaymentMethod.BANK_TRANSFER;
+          break;
+        case 'CASH':
+          internalPaymentMethod = PaymentMethod.CASH;
+          break;
+        case 'DIGITAL_WALLET':
+          internalPaymentMethod = PaymentMethod.EWALLET;
+          break;
+        default:
+          internalPaymentMethod = PaymentMethod.CASH;
+      }
+      
+      // Map gateway type to internal enum
+      let internalGatewayType;
+      switch (data.gatewayType) {
+        case 'VNPAY':
+          internalGatewayType = PaymentGateway.VNPAY;
+          break;
+        case 'ONEPAY':
+          internalGatewayType = PaymentGateway.ONEPAY;
+          break;
+        case 'MOMO':
+          internalGatewayType = PaymentGateway.MOMO;
+          break;
+        default:
+          internalGatewayType = PaymentGateway.MANUAL;
+      }
       
       const payment = await this.paymentService.create({
         tenantId: data.tenantId,
         hotelId: data.hotelId,
         bookingId: data.bookingId,
         amount: data.amount,
-        currency: data.currency || 'VND',
-        paymentMethod: data.paymentMethod?.type || PaymentMethod.CASH,
-        paymentGateway: PaymentGateway.MANUAL,
-        notes: data.description
+        currency: data.currency,
+        paymentMethod: internalPaymentMethod,
+        paymentGateway: internalGatewayType,
+        notes: data.orderInfo
       });
 
       return {
         success: true,
-        paymentId: payment.id,
-        status: payment.status,
-        amount: payment.amount,
-        currency: payment.currency,
-        transactionId: payment.gatewayTransactionId
+        data: {
+          transactionId: payment.id,
+          paymentId: payment.id,
+          status: payment.status,
+          amount: payment.amount,
+          currency: payment.currency,
+          gatewayTransactionId: payment.gatewayTransactionId,
+          paymentUrl: payment.gatewayResponse?.paymentUrl || null,
+          qrCode: payment.gatewayResponse?.qrCode || null,
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(), // 15 minutes
+          createdAt: payment.createdAt || new Date().toISOString()
+        }
       };
     } catch (error) {
       this.logger.error(`Failed to create payment: ${error.message}`, error.stack);
       return {
         success: false,
-        error: error.message,
-        paymentId: null,
-        status: 'FAILED'
+        error: error.message
       };
     }
   }
 
   @MessagePattern('payment.process')
   async processPayment(@Payload() data: {
-    paymentId: string;
-    paymentMethod: any;
     tenantId: string;
+    paymentId: string;
+    gatewayResponse: {
+      transactionId: string;
+      status: string;
+      amount: number;
+      responseCode: string;
+      message: string;
+      signature?: string;
+      additionalData?: any;
+    };
   }) {
     try {
       this.logger.log(`Processing payment ${data.paymentId}`);
       
+      if (!data.tenantId || !data.paymentId || !data.gatewayResponse) {
+        return {
+          success: false,
+          error: 'tenantId, paymentId, and gatewayResponse are required'
+        };
+      }
+      
+      // Map gateway status to internal status
+      let processedStatus: PaymentStatus;
+      if (data.gatewayResponse.responseCode === '00' || data.gatewayResponse.status === 'SUCCESS') {
+        processedStatus = PaymentStatus.COMPLETED;
+      } else {
+        processedStatus = PaymentStatus.FAILED;
+      }
+      
       const result = await this.paymentService.processPayment(
         data.paymentId,
         data.tenantId,
-        data.paymentMethod?.transactionId || 'gateway_txn_' + Date.now(),
-        PaymentStatus.COMPLETED
+        data.gatewayResponse.transactionId,
+        processedStatus
       );
 
       return {
         success: true,
-        status: result.status,
-        transactionId: result.gatewayTransactionId,
-        message: 'Payment processed successfully'
+        data: {
+          paymentId: data.paymentId,
+          transactionId: data.gatewayResponse.transactionId,
+          status: result.status,
+          amount: data.gatewayResponse.amount,
+          processedAt: new Date().toISOString(),
+          gatewayFee: 0, // Should be calculated based on gateway
+          netAmount: data.gatewayResponse.amount
+        }
       };
     } catch (error) {
       this.logger.error(`Failed to process payment: ${error.message}`, error.stack);
       return {
         success: false,
-        status: 'FAILED',
-        message: error.message
+        error: error.message
       };
     }
   }
 
   @MessagePattern('payment.verify')
   async verifyPayment(@Payload() data: {
-    paymentId: string;
     tenantId: string;
+    paymentId: string;
+    gatewayType: 'VNPAY' | 'ONEPAY' | 'MOMO';
+    transactionRef: string;
   }) {
     try {
       this.logger.log(`Verifying payment ${data.paymentId}`);
+      
+      if (!data.tenantId || !data.paymentId || !data.gatewayType || !data.transactionRef) {
+        return {
+          success: false,
+          error: 'tenantId, paymentId, gatewayType, and transactionRef are required'
+        };
+      }
       
       const payment = await this.paymentService.findOne(data.paymentId, data.tenantId);
       
       if (!payment) {
         return {
           success: false,
-          status: 'NOT_FOUND',
-          verified: false
+          error: 'Payment not found'
         };
       }
 
+      // Verify with gateway (this would normally call the actual gateway API)
       const isVerified = payment.status === PaymentStatus.COMPLETED;
+      let verifiedStatus: 'SUCCESS' | 'FAILED' | 'PENDING';
+      
+      if (payment.status === PaymentStatus.COMPLETED) {
+        verifiedStatus = 'SUCCESS';
+      } else if (payment.status === PaymentStatus.FAILED) {
+        verifiedStatus = 'FAILED';
+      } else {
+        verifiedStatus = 'PENDING';
+      }
       
       return {
         success: true,
-        status: payment.status,
-        verified: isVerified,
-        amount: payment.amount,
-        currency: payment.currency,
-        transactionId: payment.gatewayTransactionId,
-        paidAt: payment.paidAt
+        data: {
+          paymentId: data.paymentId,
+          gatewayStatus: payment.status,
+          verifiedStatus: verifiedStatus,
+          amount: payment.amount,
+          paidAt: payment.paidAt,
+          gatewayTransactionId: payment.gatewayTransactionId || data.transactionRef
+        }
       };
     } catch (error) {
       this.logger.error(`Failed to verify payment: ${error.message}`, error.stack);
       return {
         success: false,
-        status: 'ERROR',
-        verified: false,
         error: error.message
       };
     }
@@ -403,6 +509,127 @@ export class PaymentNatsController {
     }
   }
 
+  @MessagePattern('payment.webhook.stripe')
+  async handleStripeWebhook(@Payload() data: {
+    eventType: string;
+    gateway: string;
+    stripeEventType: string;
+    stripeEventId: string;
+    webhookData: any;
+    tenantId?: string;
+    hotelId?: string;
+    timestamp: string;
+    signatureVerified: boolean;
+  }) {
+    try {
+      this.logger.log(`Processing Stripe webhook via NATS`, { 
+        eventType: data.stripeEventType,
+        eventId: data.stripeEventId,
+        tenantId: data.tenantId,
+        hotelId: data.hotelId 
+      });
+
+      if (data.tenantId && data.hotelId && !data.signatureVerified) {
+        this.logger.error(`Stripe webhook signature not verified`, { 
+          eventId: data.stripeEventId,
+          tenantId: data.tenantId,
+          hotelId: data.hotelId 
+        });
+        return {
+          success: false,
+          error: 'Signature verification failed'
+        };
+      }
+
+      // Process different Stripe event types
+      switch (data.stripeEventType) {
+        case 'payment_intent.succeeded':
+          return this.handleStripePaymentSuccess(data.webhookData.object, data.tenantId, data.hotelId);
+        
+        case 'payment_intent.payment_failed':
+          return this.handleStripePaymentFailure(data.webhookData.object, data.tenantId, data.hotelId);
+        
+        case 'charge.refunded':
+          return this.handleStripeRefund(data.webhookData.object, data.tenantId, data.hotelId);
+        
+        default:
+          this.logger.log(`Unhandled Stripe event type: ${data.stripeEventType}`);
+          return { 
+            success: true, 
+            message: `Event ${data.stripeEventType} received but not processed` 
+          };
+      }
+    } catch (error) {
+      this.logger.error(`Failed to process Stripe webhook: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('payment.webhook.momo')
+  async handleMoMoWebhook(@Payload() data: {
+    eventType: string;
+    gateway: string;
+    transactionId: string;
+    responseCode: string;
+    amount: string;
+    webhookData: any;
+    tenantId: string;
+    hotelId: string;
+    timestamp: string;
+    signatureVerified: boolean;
+  }) {
+    try {
+      this.logger.log(`Processing MoMo webhook via NATS for transaction ${data.transactionId}`, {
+        tenantId: data.tenantId,
+        hotelId: data.hotelId
+      });
+
+      // Find payment by transaction ID
+      const payments = await this.paymentService.findByBookingId(data.transactionId, data.tenantId);
+      
+      if (payments.length === 0) {
+        this.logger.error(`Payment not found for MoMo transaction ${data.transactionId}`);
+        return {
+          success: false,
+          error: 'Payment not found'
+        };
+      }
+
+      const payment = payments[0];
+      
+      // Update payment status based on MoMo response
+      const newStatus = data.responseCode === '0' ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+      
+      const updatedPayment = await this.paymentService.updateStatus(
+        payment.id,
+        newStatus,
+        data.tenantId
+      );
+
+      this.logger.log(`MoMo webhook processed successfully for transaction ${data.transactionId}`, {
+        paymentId: payment.id,
+        newStatus,
+        tenantId: data.tenantId,
+        hotelId: data.hotelId
+      });
+
+      return {
+        success: true,
+        payment: updatedPayment,
+        transactionId: data.transactionId
+      };
+    } catch (error) {
+      this.logger.error(`Failed to process MoMo webhook: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
   @MessagePattern('webhook.received')
   async handleGenericWebhook(@Payload() data: {
     eventType: string;
@@ -433,6 +660,416 @@ export class PaymentNatsController {
         success: false,
         error: error.message
       };
+    }
+  }
+
+  // Invoice-related NATS patterns
+  @MessagePattern('invoice.findAll')
+  async findAllInvoices(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.findAll request:', data);
+      return await this.paymentService.findAllInvoices(data);
+    } catch (error) {
+      this.logger.error(`Failed to get invoices: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('invoice.findOne')
+  async findOneInvoice(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.findOne request:', data);
+      return await this.paymentService.findOneInvoice(data);
+    } catch (error) {
+      this.logger.error(`Failed to get invoice: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('invoice.create')
+  async createInvoice(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.create request:', data);
+      return await this.paymentService.createInvoice(data);
+    } catch (error) {
+      this.logger.error(`Failed to create invoice: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('invoice.createManual')
+  async createManualInvoice(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.createManual request:', data);
+      return await this.paymentService.createManualInvoice(data);
+    } catch (error) {
+      this.logger.error(`Failed to create manual invoice: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('invoice.update')
+  async updateInvoice(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.update request:', data);
+      return await this.paymentService.updateInvoice(data);
+    } catch (error) {
+      this.logger.error(`Failed to update invoice: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('invoice.delete')
+  async deleteInvoice(@Payload() data: any) {
+    try {
+      this.logger.log('Received invoice.delete request:', data);
+      return await this.paymentService.deleteInvoice(data);
+    } catch (error) {
+      this.logger.error(`Failed to delete invoice: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  // Transaction-related NATS patterns
+  @MessagePattern('transaction.findAll')
+  async findAllTransactions(@Payload() data: any) {
+    try {
+      this.logger.log('Received transaction.findAll request:', data);
+      return await this.paymentService.findAllTransactions(data);
+    } catch (error) {
+      this.logger.error(`Failed to get transactions: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('transaction.findOne')
+  async findOneTransaction(@Payload() data: any) {
+    try {
+      this.logger.log('Received transaction.findOne request:', data);
+      return await this.paymentService.findOneTransaction(data);
+    } catch (error) {
+      this.logger.error(`Failed to get transaction: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('transaction.retry')
+  async retryTransaction(@Payload() data: any) {
+    try {
+      this.logger.log('Received transaction.retry request:', data);
+      return await this.paymentService.retryTransaction(data);
+    } catch (error) {
+      this.logger.error(`Failed to retry transaction: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('transaction.refund')
+  async refundTransaction(@Payload() data: any) {
+    try {
+      this.logger.log('Received transaction.refund request:', data);
+      return await this.paymentService.refundTransaction(data);
+    } catch (error) {
+      this.logger.error(`Failed to refund transaction: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  // Payment Stats NATS pattern
+  @MessagePattern('payment.stats')
+  async getPaymentStats(@Payload() data: any) {
+    try {
+      this.logger.log('Received payment.stats request:', data);
+      return await this.paymentService.getStats(data);
+    } catch (error) {
+      this.logger.error(`Failed to get payment stats: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  // Gateway Management NATS patterns
+  @MessagePattern('gateway.findAll')
+  async findAllGateways(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.findAll request:', data);
+      // Mock gateway data for now
+      return {
+        success: true,
+        data: [
+          {
+            id: '1',
+            name: 'VNPay',
+            gateway: 'vnpay',
+            status: 'ACTIVE',
+            configuredAt: '2025-01-01T00:00:00Z',
+            tenantId: data.tenantId
+          },
+          {
+            id: '2',
+            name: 'Stripe',
+            gateway: 'stripe',
+            status: 'ACTIVE',
+            configuredAt: '2025-01-01T00:00:00Z',
+            tenantId: data.tenantId
+          }
+        ]
+      };
+    } catch (error) {
+      this.logger.error(`Failed to get gateways: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('gateway.update')
+  async updateGateway(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.update request:', data);
+      // Mock update response
+      return {
+        success: true,
+        data: {
+          id: data.id,
+          ...data,
+          updatedAt: new Date().toISOString()
+        }
+      };
+    } catch (error) {
+      this.logger.error(`Failed to update gateway: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('gateway.test')
+  async testGateway(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.test request:', data);
+      // Mock test response
+      return {
+        success: true,
+        data: {
+          id: data.id,
+          testStatus: 'SUCCESS',
+          testAmount: data.amount,
+          testCurrency: data.currency,
+          testedAt: new Date().toISOString(),
+          message: 'Gateway test completed successfully'
+        }
+      };
+    } catch (error) {
+      this.logger.error(`Failed to test gateway: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  // Settings NATS patterns
+  @MessagePattern('settings.find')
+  async findSettings(@Payload() data: any) {
+    try {
+      this.logger.log('Received settings.find request:', data);
+      // Mock settings response
+      return {
+        success: true,
+        data: {
+          tenantId: data.tenantId,
+          autoCapture: true,
+          defaultCurrency: 'VND',
+          allowedCurrencies: ['VND', 'USD'],
+          paymentMethods: ['CARD', 'BANK_TRANSFER', 'CASH'],
+          webhookUrl: 'https://example.com/webhook',
+          updatedAt: '2025-01-01T00:00:00Z'
+        }
+      };
+    } catch (error) {
+      this.logger.error(`Failed to get settings: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  @MessagePattern('settings.update')
+  async updateSettings(@Payload() data: any) {
+    try {
+      this.logger.log('Received settings.update request:', data);
+      // Mock update response
+      return {
+        success: true,
+        data: {
+          ...data,
+          updatedAt: new Date().toISOString()
+        }
+      };
+    } catch (error) {
+      this.logger.error(`Failed to update settings: ${error.message}`, error.stack);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  // Private methods for Stripe webhook processing
+  private async handleStripePaymentSuccess(paymentIntent: any, tenantId?: string, hotelId?: string) {
+    const transactionId = paymentIntent.metadata?.transactionId;
+    if (!transactionId) {
+      this.logger.error('No transaction ID found in Stripe payment intent metadata');
+      return { success: false, error: 'No transaction ID found' };
+    }
+
+    try {
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      
+      if (payments.length === 0) {
+        this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
+        return { success: false, error: 'Payment not found' };
+      }
+
+      const payment = payments[0];
+      
+      const updatedPayment = await this.paymentService.updateStatus(
+        payment.id,
+        PaymentStatus.COMPLETED,
+        tenantId
+      );
+
+      this.logger.log(`Stripe payment success processed for transaction ${transactionId}`, {
+        paymentId: payment.id,
+        tenantId,
+        hotelId
+      });
+
+      return {
+        success: true,
+        payment: updatedPayment,
+        transactionId
+      };
+    } catch (error) {
+      this.logger.error(`Error processing Stripe payment success: ${error.message}`);
+      return { success: false, error: error.message };
+    }
+  }
+
+  private async handleStripePaymentFailure(paymentIntent: any, tenantId?: string, hotelId?: string) {
+    const transactionId = paymentIntent.metadata?.transactionId;
+    if (!transactionId) {
+      this.logger.error('No transaction ID found in Stripe payment intent metadata');
+      return { success: false, error: 'No transaction ID found' };
+    }
+
+    try {
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      
+      if (payments.length === 0) {
+        this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
+        return { success: false, error: 'Payment not found' };
+      }
+
+      const payment = payments[0];
+      
+      const updatedPayment = await this.paymentService.updateStatus(
+        payment.id,
+        PaymentStatus.FAILED,
+        tenantId
+      );
+
+      this.logger.log(`Stripe payment failure processed for transaction ${transactionId}`, {
+        paymentId: payment.id,
+        errorMessage: paymentIntent.last_payment_error?.message,
+        tenantId,
+        hotelId
+      });
+
+      return {
+        success: true,
+        payment: updatedPayment,
+        transactionId
+      };
+    } catch (error) {
+      this.logger.error(`Error processing Stripe payment failure: ${error.message}`);
+      return { success: false, error: error.message };
+    }
+  }
+
+  private async handleStripeRefund(charge: any, tenantId?: string, hotelId?: string) {
+    const transactionId = charge.metadata?.transactionId;
+    if (!transactionId) {
+      this.logger.error('No transaction ID found in Stripe charge metadata');
+      return { success: false, error: 'No transaction ID found' };
+    }
+
+    try {
+      const payments = await this.paymentService.findByBookingId(transactionId, tenantId);
+      
+      if (payments.length === 0) {
+        this.logger.error(`Payment not found for Stripe transaction ${transactionId}`);
+        return { success: false, error: 'Payment not found' };
+      }
+
+      const payment = payments[0];
+      
+      const updatedPayment = await this.paymentService.updateStatus(
+        payment.id,
+        PaymentStatus.REFUNDED,
+        tenantId
+      );
+
+      this.logger.log(`Stripe refund processed for transaction ${transactionId}`, {
+        paymentId: payment.id,
+        tenantId,
+        hotelId
+      });
+
+      return {
+        success: true,
+        payment: updatedPayment,
+        transactionId
+      };
+    } catch (error) {
+      this.logger.error(`Error processing Stripe refund: ${error.message}`);
+      return { success: false, error: error.message };
     }
   }
 }

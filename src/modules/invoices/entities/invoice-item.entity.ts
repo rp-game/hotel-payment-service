@@ -10,7 +10,7 @@ export class InvoiceItem extends BaseEntity {
   @ApiProperty({ description: 'Invoice this item belongs to', type: () => Invoice })
   @Type(() => Invoice)
   @ManyToOne(() => Invoice, invoice => invoice.items, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'invoiceId' })
+  @JoinColumn()
   invoice: Invoice;
 
   @ApiProperty({ description: 'Invoice ID' })

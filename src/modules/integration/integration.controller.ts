@@ -73,15 +73,50 @@ export class IntegrationController {
   }
 
   @Post('webhook/:gateway')
-  @ApiOperation({ summary: 'Handle payment gateway webhooks' })
+  @ApiOperation({ 
+    summary: 'Handle payment gateway webhooks (DEPRECATED)', 
+    deprecated: true,
+    description: 'This endpoint is deprecated. Use the standalone webhook-gateway service instead for enhanced security and multi-tenant support.'
+  })
   @ApiResponse({ status: 200, description: 'Webhook processed successfully' })
+  @ApiResponse({ status: 410, description: 'Endpoint deprecated - use webhook-gateway service' })
   async handlePaymentWebhook(
     @Param('gateway') gateway: PaymentGateway,
     @Body() webhookData: Record<string, any>,
     @Query('tenantId') tenantId: string,
     @Query('hotelId') hotelId: string,
   ) {
-    return this.integrationService.handlePaymentWebhook(gateway, tenantId, hotelId, webhookData);
+    // Log deprecation warning with context
+    this.logger.warn(`DEPRECATED: Integration webhook endpoint used`, {
+      gateway,
+      tenantId,
+      hotelId,
+      timestamp: new Date().toISOString(),
+      migration_required: true
+    });
+
+    // Return deprecation notice instead of processing
+    return {
+      success: false,
+      deprecated: true,
+      message: 'This webhook endpoint is deprecated. Webhooks are now handled by the dedicated webhook-gateway service.',
+      migration_info: {
+        webhook_gateway_service: 'webhook-gateway:3000',
+        new_webhook_url: `http://webhook-gateway:3000/webhooks/${gateway}/${tenantId}/${hotelId}`,
+        legacy_support_url: `http://webhook-gateway:3000/webhooks/${gateway}?tenantId=${tenantId}&hotelId=${hotelId}`,
+        benefits: [
+          'Independent webhook processing without API gateway dependency',
+          'Enhanced signature verification per tenant/hotel',
+          'Better security isolation',
+          'NATS-based communication with payment service'
+        ],
+        next_steps: [
+          'Update payment gateway webhook URLs to point to webhook-gateway service',
+          'Test webhook processing with new URLs',
+          'Monitor logs for successful webhook processing via NATS'
+        ]
+      }
+    };
   }
 
   // Microservice Message Patterns

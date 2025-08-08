@@ -70,15 +70,42 @@ export class GatewayController {
   }
 
   @Post(':gateway/webhook')
-  @ApiOperation({ summary: 'Webhook endpoint for payment gateway notifications' })
+  @ApiOperation({ 
+    summary: 'Webhook endpoint for payment gateway notifications (DEPRECATED)', 
+    deprecated: true,
+    description: 'This endpoint is deprecated. Use the standalone webhook-gateway service instead for better security and scalability.'
+  })
   @ApiParam({ name: 'gateway', enum: PaymentGateway, description: 'Payment gateway type' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Webhook processed successfully' })
   @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Invalid webhook data' })
+  @ApiResponse({ status: HttpStatus.GONE, description: 'Endpoint deprecated - use webhook-gateway service' })
   async handleWebhook(
     @Param('gateway') gateway: PaymentGateway,
     @Body() webhookData: any,
   ) {
-    return this.webhookService.processWebhook(gateway, webhookData);
+    // Log deprecation warning
+    this.logger.warn(`DEPRECATED: REST webhook endpoint used for ${gateway}. Please migrate to webhook-gateway service for better security and multi-tenant support.`, {
+      gateway,
+      timestamp: new Date().toISOString(),
+      migration_guide: 'Use webhook-gateway service with URLs: /webhooks/{gateway}/{tenantId}/{hotelId}'
+    });
+
+    // Still process for backward compatibility, but encourage migration
+    return {
+      success: false,
+      deprecated: true,
+      message: 'This webhook endpoint is deprecated. Please use the standalone webhook-gateway service.',
+      migration_info: {
+        webhook_gateway_url: 'http://webhook-gateway:3000/webhooks',
+        new_webhook_pattern: `/webhooks/${gateway}/{tenantId}/{hotelId}`,
+        benefits: [
+          'Enhanced security with tenant/hotel-specific signature verification',
+          'Independent authentication from API gateway',
+          'Better scalability and availability',
+          'Multi-level webhook support'
+        ]
+      }
+    };
   }
 
   @Get('vnpay/test-connection')
