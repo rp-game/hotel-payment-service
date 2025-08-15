@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from './database/database.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { GatewaysModule } from './modules/gateways/gateways.module';
+import { SettingsModule } from './modules/settings/settings.module';
 import { PaymentNatsController } from './modules/payment/payment-nats.controller';
 
 @Module({
@@ -14,6 +15,7 @@ import { PaymentNatsController } from './modules/payment/payment-nats.controller
     DatabaseModule,
     PaymentsModule,
     GatewaysModule,
+    SettingsModule,
   ],
   controllers: [
     PaymentNatsController,

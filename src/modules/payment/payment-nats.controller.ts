@@ -4,12 +4,18 @@ import { PaymentsService } from '../payments/payments.service';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
 import { PaymentGateway } from '../../common/enums/payment-gateway.enum';
 import { PaymentMethod } from '../../common/enums/payment-method.enum';
+import { SettingsService } from '../settings/settings.service';
+import { GatewayService } from '../gateways/gateway.service';
 
 @Controller()
 export class PaymentNatsController {
   private readonly logger = new Logger(PaymentNatsController.name);
 
-  constructor(private readonly paymentService: PaymentsService) {}
+  constructor(
+    private readonly paymentService: PaymentsService,
+    private readonly settingsService: SettingsService,
+    private readonly gatewayService: GatewayService,
+  ) {}
 
   @MessagePattern('payment.create')
   async createPayment(@Payload() data: {
@@ -367,7 +373,12 @@ export class PaymentNatsController {
     transactionId: string;
     responseCode: string;
     amount: string;
+    amountVND: number;
     bankCode: string;
+    transactionNo?: string;
+    paymentDate?: string;
+    orderInfo?: string;
+    isPaymentSuccessful: boolean;
     webhookData: any;
     tenantId: string;
     hotelId: string;
@@ -375,31 +386,64 @@ export class PaymentNatsController {
     signatureVerified: boolean;
   }) {
     try {
-      this.logger.log(`Processing VNPay webhook via NATS for transaction ${data.transactionId}`);
+      this.logger.log(`Processing VNPay webhook via NATS for transaction ${data.transactionId}`, {
+        responseCode: data.responseCode,
+        amount: data.amountVND,
+        isSuccess: data.isPaymentSuccessful
+      });
 
+      // Step 1: Validate webhook signature verification
       if (!data.signatureVerified) {
         this.logger.error(`VNPay webhook signature not verified for transaction ${data.transactionId}`);
         return {
           success: false,
-          error: 'Signature verification failed'
+          error: 'Signature verification failed',
+          transactionId: data.transactionId
         };
       }
 
-      // Find payment by transaction ID
+      // Step 2: Find payment record by transaction ID
       const payments = await this.paymentService.findByBookingId(data.transactionId, data.tenantId);
       
       if (payments.length === 0) {
         this.logger.error(`Payment not found for VNPay transaction ${data.transactionId}`);
         return {
           success: false,
-          error: 'Payment not found'
+          error: 'Payment not found',
+          transactionId: data.transactionId
         };
       }
 
       const payment = payments[0];
       
-      // Update payment status based on VNPay response
-      const newStatus = data.responseCode === '00' ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+      // Step 3: Validate payment amount matches webhook data
+      const expectedAmount = Math.round(payment.amount * 100) / 100; // Ensure precision
+      if (Math.abs(expectedAmount - data.amountVND) > 0.01) {
+        this.logger.error(`Amount mismatch for VNPay transaction ${data.transactionId}`, {
+          expected: expectedAmount,
+          received: data.amountVND
+        });
+        return {
+          success: false,
+          error: 'Payment amount mismatch',
+          transactionId: data.transactionId
+        };
+      }
+      
+      // Step 4: Check for duplicate processing
+      if (payment.status === PaymentStatus.COMPLETED && data.isPaymentSuccessful) {
+        this.logger.warn(`VNPay payment ${payment.id} already processed successfully`);
+        return {
+          success: true,
+          paymentId: payment.id,
+          status: PaymentStatus.COMPLETED,
+          transactionId: data.transactionId,
+          message: 'Payment already processed successfully'
+        };
+      }
+      
+      // Step 5: Update payment status based on VNPay response
+      const newStatus = data.isPaymentSuccessful ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
       
       const updatedPayment = await this.paymentService.updateStatus(
         payment.id,
@@ -407,30 +451,53 @@ export class PaymentNatsController {
         data.tenantId
       );
 
-      // Update gateway transaction details
-      if (data.responseCode === '00') {
-        updatedPayment.gatewayTransactionId = data.webhookData.vnp_TransactionNo || data.transactionId;
-        updatedPayment.paidAt = new Date();
-        await this.paymentService.update(payment.id, {
-          gatewayTransactionId: updatedPayment.gatewayTransactionId,
-          paidAt: updatedPayment.paidAt
-        }, data.tenantId);
+      // Step 6: Update gateway transaction details for successful payments
+      if (data.isPaymentSuccessful) {
+        const updateData = {
+          gatewayTransactionId: data.transactionNo || data.transactionId,
+          paidAt: new Date(),
+          gatewayResponse: {
+            vnp_ResponseCode: data.responseCode,
+            vnp_TransactionNo: data.transactionNo,
+            vnp_BankCode: data.bankCode,
+            vnp_PayDate: data.paymentDate,
+            vnp_OrderInfo: data.orderInfo,
+            processedAt: new Date().toISOString()
+          }
+        };
+        
+        await this.paymentService.update(payment.id, updateData, data.tenantId);
+        
+        this.logger.log(`VNPay payment ${payment.id} completed successfully`, {
+          transactionId: data.transactionId,
+          gatewayTransactionId: data.transactionNo,
+          amount: data.amountVND
+        });
+      } else {
+        this.logger.warn(`VNPay payment ${payment.id} failed`, {
+          transactionId: data.transactionId,
+          responseCode: data.responseCode,
+          amount: data.amountVND
+        });
       }
-
-      this.logger.log(`VNPay payment ${payment.id} updated to status: ${newStatus}`);
       
       return {
         success: true,
         paymentId: payment.id,
         status: newStatus,
         transactionId: data.transactionId,
-        message: `Payment processed successfully`
+        gatewayTransactionId: data.transactionNo,
+        message: `VNPay payment ${newStatus.toLowerCase()} successfully`
       };
     } catch (error) {
-      this.logger.error(`Failed to process VNPay webhook: ${error.message}`, error.stack);
+      this.logger.error(`Failed to process VNPay webhook: ${error.message}`, {
+        transactionId: data.transactionId,
+        error: error.stack
+      });
       return {
         success: false,
-        error: error.message
+        error: error.message,
+        transactionId: data.transactionId
       };
     }
   }
@@ -442,6 +509,12 @@ export class PaymentNatsController {
     transactionId: string;
     responseCode: string;
     amount: string;
+    amountVND: number;
+    transactionNo?: string;
+    authCode?: string;
+    card?: string;
+    receiptNo?: string;
+    isPaymentSuccessful: boolean;
     webhookData: any;
     tenantId: string;
     hotelId: string;
@@ -449,31 +522,64 @@ export class PaymentNatsController {
     signatureVerified: boolean;
   }) {
     try {
-      this.logger.log(`Processing OnePay webhook via NATS for transaction ${data.transactionId}`);
+      this.logger.log(`Processing OnePay webhook via NATS for transaction ${data.transactionId}`, {
+        responseCode: data.responseCode,
+        amount: data.amountVND,
+        isSuccess: data.isPaymentSuccessful
+      });
 
+      // Step 1: Validate webhook signature verification
       if (!data.signatureVerified) {
         this.logger.error(`OnePay webhook signature not verified for transaction ${data.transactionId}`);
         return {
           success: false,
-          error: 'Signature verification failed'
+          error: 'Signature verification failed',
+          transactionId: data.transactionId
         };
       }
 
-      // Find payment by transaction ID
+      // Step 2: Find payment record by transaction ID
       const payments = await this.paymentService.findByBookingId(data.transactionId, data.tenantId);
       
       if (payments.length === 0) {
         this.logger.error(`Payment not found for OnePay transaction ${data.transactionId}`);
         return {
           success: false,
-          error: 'Payment not found'
+          error: 'Payment not found',
+          transactionId: data.transactionId
         };
       }
 
       const payment = payments[0];
       
-      // Update payment status based on OnePay response
-      const newStatus = data.responseCode === '0' ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+      // Step 3: Validate payment amount matches webhook data
+      const expectedAmount = Math.round(payment.amount * 100) / 100; // Ensure precision
+      if (Math.abs(expectedAmount - data.amountVND) > 0.01) {
+        this.logger.error(`Amount mismatch for OnePay transaction ${data.transactionId}`, {
+          expected: expectedAmount,
+          received: data.amountVND
+        });
+        return {
+          success: false,
+          error: 'Payment amount mismatch',
+          transactionId: data.transactionId
+        };
+      }
+      
+      // Step 4: Check for duplicate processing
+      if (payment.status === PaymentStatus.COMPLETED && data.isPaymentSuccessful) {
+        this.logger.warn(`OnePay payment ${payment.id} already processed successfully`);
+        return {
+          success: true,
+          paymentId: payment.id,
+          status: PaymentStatus.COMPLETED,
+          transactionId: data.transactionId,
+          message: 'Payment already processed successfully'
+        };
+      }
+      
+      // Step 5: Update payment status based on OnePay response
+      const newStatus = data.isPaymentSuccessful ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
       
       const updatedPayment = await this.paymentService.updateStatus(
         payment.id,
@@ -481,30 +587,55 @@ export class PaymentNatsController {
         data.tenantId
       );
 
-      // Update gateway transaction details
-      if (data.responseCode === '0') {
-        updatedPayment.gatewayTransactionId = data.webhookData.vpc_TransactionNo || data.transactionId;
-        updatedPayment.paidAt = new Date();
-        await this.paymentService.update(payment.id, {
-          gatewayTransactionId: updatedPayment.gatewayTransactionId,
-          paidAt: updatedPayment.paidAt
-        }, data.tenantId);
+      // Step 6: Update gateway transaction details for successful payments
+      if (data.isPaymentSuccessful) {
+        const updateData = {
+          gatewayTransactionId: data.transactionNo || data.transactionId,
+          paidAt: new Date(),
+          gatewayResponse: {
+            vpc_TxnResponseCode: data.responseCode,
+            vpc_TransactionNo: data.transactionNo,
+            vpc_AuthCode: data.authCode,
+            vpc_Card: data.card,
+            vpc_ReceiptNo: data.receiptNo,
+            vpc_MerchTxnRef: data.transactionId,
+            processedAt: new Date().toISOString()
+          }
+        };
+        
+        await this.paymentService.update(payment.id, updateData, data.tenantId);
+        
+        this.logger.log(`OnePay payment ${payment.id} completed successfully`, {
+          transactionId: data.transactionId,
+          gatewayTransactionId: data.transactionNo,
+          amount: data.amountVND,
+          card: data.card
+        });
+      } else {
+        this.logger.warn(`OnePay payment ${payment.id} failed`, {
+          transactionId: data.transactionId,
+          responseCode: data.responseCode,
+          amount: data.amountVND
+        });
       }
-
-      this.logger.log(`OnePay payment ${payment.id} updated to status: ${newStatus}`);
       
       return {
         success: true,
         paymentId: payment.id,
         status: newStatus,
         transactionId: data.transactionId,
-        message: `Payment processed successfully`
+        gatewayTransactionId: data.transactionNo,
+        message: `OnePay payment ${newStatus.toLowerCase()} successfully`
       };
     } catch (error) {
-      this.logger.error(`Failed to process OnePay webhook: ${error.message}`, error.stack);
+      this.logger.error(`Failed to process OnePay webhook: ${error.message}`, {
+        transactionId: data.transactionId,
+        error: error.stack
+      });
       return {
         success: false,
-        error: error.message
+        error: error.message,
+        transactionId: data.transactionId
       };
     }
   }
@@ -827,133 +958,127 @@ export class PaymentNatsController {
       this.logger.log('Received gateway.findAll request:', data);
       const { tenantId, hotelId } = data;
       
-      // Return mock gateway configurations with multi-level support
-      const mockGateways = [
+      // Get all payment settings (configured gateways) from database
+      const configuredGateways = await this.settingsService.findAll(tenantId, hotelId);
+      
+      // Define all available gateway types
+      const availableGatewayTypes = [
         {
-          id: '1',
-          name: 'VNPay',
           type: 'VNPAY',
-          isEnabled: true,
-          isConfigured: true,
-          level: hotelId ? 'HOTEL' : 'CHAIN',
-          configuration: {
-            merchantId: 'VNPAY_MERCHANT_001',
-            apiKey: '***hidden***',
-            secretKey: '***hidden***',
+          name: 'VNPay',
+          defaultConfig: {
             environment: 'SANDBOX',
             currencies: ['VND'],
             supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
           },
-          fees: {
-            percentage: 2.5,
-            fixedAmount: '5000',
-            minimumFee: '1000',
-            maximumFee: '50000',
-          },
-          statistics: {
-            totalTransactions: 1250,
-            successfulTransactions: 1188,
-            successRate: 95.04,
-            totalVolume: '125000000',
-            monthlyVolume: '45000000',
-          },
-          status: 'ACTIVE',
-          lastTestedAt: new Date().toISOString(),
+          defaultFees: { percentage: 2.5, fixedAmount: '5000', minimumFee: '1000' },
         },
         {
-          id: '2',
-          name: 'Stripe',
           type: 'STRIPE',
-          isEnabled: true,
-          isConfigured: true,
-          level: 'CHAIN',
-          configuration: {
-            merchantId: 'acct_1234567890',
-            apiKey: 'pk_test_***',
-            secretKey: 'sk_test_***',
+          name: 'Stripe',
+          defaultConfig: {
             environment: 'SANDBOX',
             currencies: ['VND', 'USD'],
             supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
           },
-          fees: {
-            percentage: 2.9,
-            fixedAmount: '3000',
-            minimumFee: '500',
-          },
-          statistics: {
-            totalTransactions: 890,
-            successfulTransactions: 867,
-            successRate: 97.41,
-            totalVolume: '89000000',
-            monthlyVolume: '32000000',
-          },
-          status: 'ACTIVE',
-          lastTestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+          defaultFees: { percentage: 2.9, fixedAmount: '3000', minimumFee: '500' },
         },
         {
-          id: '3',
-          name: 'MoMo',
           type: 'MOMO',
-          isEnabled: false,
-          isConfigured: false,
-          level: 'INHERITED',
-          inheritedFrom: 'CHAIN',
-          canOverride: true,
-          configuration: {
+          name: 'MoMo',
+          defaultConfig: {
             environment: 'SANDBOX',
             currencies: ['VND'],
             supportedMethods: ['DIGITAL_WALLET', 'QR_CODE'],
           },
-          fees: {
-            percentage: 2.0,
-            fixedAmount: '2000',
-            minimumFee: '1000',
-          },
-          statistics: {
-            totalTransactions: 0,
-            successfulTransactions: 0,
-            successRate: 0,
-            totalVolume: '0',
-            monthlyVolume: '0',
-          },
-          status: 'INACTIVE',
+          defaultFees: { percentage: 2.0, fixedAmount: '2000', minimumFee: '1000' },
         },
         {
-          id: '4',
-          name: 'OnePay',
           type: 'ONEPAY',
-          isEnabled: true,
-          isConfigured: true,
-          level: hotelId ? 'HOTEL' : 'CHAIN',
-          isOverridden: !!hotelId,
-          configuration: {
-            merchantId: 'ONEPAY_MERCHANT_001',
-            apiKey: 'op_test_***',
-            environment: 'PRODUCTION',
+          name: 'OnePay',
+          defaultConfig: {
+            environment: 'SANDBOX',
             currencies: ['VND'],
             supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
           },
-          fees: {
-            percentage: 2.8,
-            fixedAmount: '4000',
-            minimumFee: '1500',
-            maximumFee: '100000',
-          },
-          statistics: {
-            totalTransactions: 567,
-            successfulTransactions: 532,
-            successRate: 93.83,
-            totalVolume: '67000000',
-            monthlyVolume: '25000000',
-          },
-          status: 'ACTIVE',
-          lastTestedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+          defaultFees: { percentage: 2.8, fixedAmount: '4000', minimumFee: '1500' },
         },
       ];
 
+      // Create map of configured gateways by type
+      const configuredGatewayMap = new Map();
+      configuredGateways.forEach(gateway => {
+        configuredGatewayMap.set(gateway.gatewayType, gateway);
+      });
+
+      // Build final gateway list - merge configured with defaults
+      const finalGateways = availableGatewayTypes.map(availableGateway => {
+        const configuredGateway = configuredGatewayMap.get(availableGateway.type);
+        
+        if (configuredGateway) {
+          // Use actual configured gateway data from database
+          return {
+            id: configuredGateway.id,
+            name: availableGateway.name,
+            type: availableGateway.type,
+            isEnabled: configuredGateway.isActive,
+            isConfigured: !!(configuredGateway.merchantId && configuredGateway.apiKey && configuredGateway.secretKey),
+            level: hotelId ? 'HOTEL' : 'CHAIN',
+            configuration: {
+              merchantId: configuredGateway.merchantId,
+              apiKey: configuredGateway.apiKey ? '***hidden***' : '',
+              secretKey: configuredGateway.secretKey ? '***hidden***' : '',
+              webhook: configuredGateway.webhookUrl,
+              environment: configuredGateway.configuration?.environment || availableGateway.defaultConfig.environment,
+              currencies: configuredGateway.configuration?.currencies || availableGateway.defaultConfig.currencies,
+              supportedMethods: configuredGateway.paymentMethods || availableGateway.defaultConfig.supportedMethods,
+            },
+            fees: {
+              percentage: configuredGateway.configuration?.feePercentage || availableGateway.defaultFees.percentage,
+              fixedAmount: configuredGateway.configuration?.fixedAmount || availableGateway.defaultFees.fixedAmount,
+              minimumFee: configuredGateway.configuration?.minimumFee || availableGateway.defaultFees.minimumFee,
+              maximumFee: configuredGateway.configuration?.maximumFee,
+            },
+            statistics: {
+              totalTransactions: 0, // TODO: Calculate from actual transaction data
+              successfulTransactions: 0,
+              successRate: 0,
+              totalVolume: '0',
+              monthlyVolume: '0',
+            },
+            lastTestedAt: configuredGateway.configuration?.lastTestedAt,
+            status: configuredGateway.isActive ? 'ACTIVE' : 'INACTIVE',
+          };
+        } else {
+          // Return unconfigured gateway with default values
+          return {
+            id: `${availableGateway.type.toLowerCase()}-default`,
+            name: availableGateway.name,
+            type: availableGateway.type,
+            isEnabled: false,
+            isConfigured: false,
+            level: hotelId ? 'HOTEL' : 'CHAIN',
+            configuration: {
+              ...availableGateway.defaultConfig,
+            },
+            fees: {
+              ...availableGateway.defaultFees,
+            },
+            statistics: {
+              totalTransactions: 0,
+              successfulTransactions: 0,
+              successRate: 0,
+              totalVolume: '0',
+              monthlyVolume: '0',
+            },
+            status: 'INACTIVE',
+          };
+        }
+      });
+
       return {
         success: true,
-        data: mockGateways
+        data: finalGateways
       };
     } catch (error) {
       this.logger.error(`Failed to get gateways: ${error.message}`, error.stack);
@@ -970,84 +1095,8 @@ export class PaymentNatsController {
       this.logger.log('Received gateway.findHotel request:', data);
       const { tenantId, hotelId } = data;
       
-      // Return mock hotel-level gateway configurations
-      const mockHotelGateways = [
-        {
-          id: '1',
-          name: 'VNPay Hotel Config',
-          type: 'VNPAY',
-          isEnabled: true,
-          isConfigured: true,
-          level: 'HOTEL',
-          isOverridden: true,
-          configuration: {
-            merchantId: 'VNPAY_HOTEL_001',
-            environment: 'PRODUCTION',
-            currencies: ['VND'],
-            supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
-            webhook: `http://webhook-gateway:3000/webhooks/vnpay/${tenantId}/${hotelId}`,
-          },
-          fees: {
-            percentage: 2.4,
-            fixedAmount: '4500',
-            minimumFee: '1200',
-            maximumFee: '45000',
-          },
-          statistics: {
-            totalTransactions: 1250,
-            successfulTransactions: 1188,
-            successRate: 95.04,
-            totalVolume: '125000000',
-            monthlyVolume: '45000000',
-          },
-          webhookUrls: {
-            primary: `http://webhook-gateway:3000/webhooks/vnpay/${tenantId}/${hotelId}`,
-            legacy: `http://webhook-gateway:3000/webhooks/vnpay?tenantId=${tenantId}&hotelId=${hotelId}`,
-          },
-          status: 'ACTIVE',
-          lastTestedAt: new Date().toISOString(),
-        },
-        {
-          id: '2',
-          name: 'Stripe',
-          type: 'STRIPE',
-          isEnabled: true,
-          isConfigured: true,
-          level: 'INHERITED',
-          inheritedFrom: 'CHAIN',
-          canOverride: true,
-          configuration: {
-            merchantId: 'acct_chain_123',
-            environment: 'PRODUCTION',
-            currencies: ['VND', 'USD'],
-            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
-            webhook: `http://webhook-gateway:3000/webhooks/stripe/${tenantId}/${hotelId}`,
-          },
-          fees: {
-            percentage: 2.7,
-            fixedAmount: '2500',
-            minimumFee: '500',
-          },
-          statistics: {
-            totalTransactions: 890,
-            successfulTransactions: 867,
-            successRate: 97.41,
-            totalVolume: '89000000',
-            monthlyVolume: '32000000',
-          },
-          webhookUrls: {
-            primary: `http://webhook-gateway:3000/webhooks/stripe/${tenantId}/${hotelId}`,
-            legacy: `http://webhook-gateway:3000/webhooks/stripe?tenantId=${tenantId}&hotelId=${hotelId}`,
-          },
-          status: 'ACTIVE',
-          lastTestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-        },
-      ];
-
-      return {
-        success: true,
-        data: mockHotelGateways
-      };
+      // Use the same logic as findAllGateways but specifically for hotel context
+      return await this.findAllGateways({ tenantId, hotelId });
     } catch (error) {
       this.logger.error(`Failed to get hotel gateways: ${error.message}`, error.stack);
       return {
@@ -1063,68 +1112,8 @@ export class PaymentNatsController {
       this.logger.log('Received gateway.findChain request:', data);
       const { tenantId, chainId } = data;
       
-      // Return mock chain-level gateway configurations
-      const mockChainGateways = [
-        {
-          id: '1',
-          name: 'VNPay Chain Config',
-          type: 'VNPAY',
-          isEnabled: true,
-          isConfigured: true,
-          level: 'CHAIN',
-          configuration: {
-            merchantId: 'VNPAY_CHAIN_001',
-            environment: 'PRODUCTION',
-            currencies: ['VND'],
-            supportedMethods: ['BANK_TRANSFER', 'CREDIT_CARD', 'QR_CODE'],
-          },
-          fees: {
-            percentage: 2.3,
-            fixedAmount: '4000',
-            minimumFee: '1000',
-          },
-          statistics: {
-            totalTransactions: 5000,
-            successfulTransactions: 4750,
-            successRate: 95.0,
-            totalVolume: '500000000',
-            monthlyVolume: '150000000',
-          },
-          status: 'ACTIVE',
-        },
-        {
-          id: '2',
-          name: 'Stripe Chain Config',
-          type: 'STRIPE',
-          isEnabled: true,
-          isConfigured: true,
-          level: 'CHAIN',
-          configuration: {
-            merchantId: 'acct_chain_123',
-            environment: 'PRODUCTION',
-            currencies: ['VND', 'USD', 'EUR'],
-            supportedMethods: ['CREDIT_CARD', 'DEBIT_CARD'],
-          },
-          fees: {
-            percentage: 2.7,
-            fixedAmount: '2500',
-            minimumFee: '500',
-          },
-          statistics: {
-            totalTransactions: 3500,
-            successfulTransactions: 3395,
-            successRate: 97.0,
-            totalVolume: '350000000',
-            monthlyVolume: '120000000',
-          },
-          status: 'ACTIVE',
-        },
-      ];
-
-      return {
-        success: true,
-        data: mockChainGateways
-      };
+      // Use the same logic as findAllGateways but for chain context (without hotelId)
+      return await this.findAllGateways({ tenantId });
     } catch (error) {
       this.logger.error(`Failed to get chain gateways: ${error.message}`, error.stack);
       return {
@@ -1134,25 +1123,260 @@ export class PaymentNatsController {
     }
   }
 
-  @MessagePattern('gateway.update')
-  async updateGateway(@Payload() data: any) {
+
+  @MessagePattern('gateway.updateHotel')
+  async updateHotelGateway(@Payload() data: any) {
     try {
-      this.logger.log('Received gateway.update request:', data);
-      // Mock update response
-      return {
-        success: true,
-        data: {
-          id: data.id,
-          ...data,
-          updatedAt: new Date().toISOString()
+      this.logger.log('Received gateway.updateHotel request:', data);
+      const { gatewayId, tenantId, hotelId, isEnabled, configuration, fees, ...updateData } = data;
+      
+      // Check if this is a default gateway (needs to be created)
+      if (gatewayId && gatewayId.includes('-default')) {
+        // Extract gateway type from default ID
+        const gatewayTypeMap = {
+          'vnpay-default': PaymentGateway.VNPAY,
+          'stripe-default': PaymentGateway.STRIPE,
+          'momo-default': PaymentGateway.MOMO,
+          'onepay-default': PaymentGateway.ONEPAY,
+        };
+        
+        const gatewayType = gatewayTypeMap[gatewayId];
+        if (!gatewayType) {
+          throw new Error(`Unknown gateway type: ${gatewayId}`);
         }
-      };
+        
+        const createData = {
+          tenantId,
+          hotelId,
+          gatewayType,
+          isActive: isEnabled || false,
+          merchantId: configuration?.merchantId,
+          apiKey: configuration?.apiKey,
+          secretKey: configuration?.secretKey,
+          webhookUrl: configuration?.webhook,
+          currency: 'VND',
+          paymentMethods: configuration?.supportedMethods || [],
+          configuration: {
+            environment: configuration?.environment || 'SANDBOX',
+            currencies: configuration?.currencies || ['VND'],
+            feePercentage: fees?.percentage,
+            fixedAmount: fees?.fixedAmount,
+            minimumFee: fees?.minimumFee,
+            maximumFee: fees?.maximumFee,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        };
+
+        const gateway = await this.settingsService.create(createData);
+        
+        return {
+          success: true,
+          data: {
+            id: gateway.id,
+            level: 'HOTEL',
+            hotelId,
+            tenantId,
+            isEnabled: gateway.isActive,
+            configuration: {
+              merchantId: gateway.merchantId,
+              apiKey: gateway.apiKey ? '***hidden***' : '',
+              secretKey: gateway.secretKey ? '***hidden***' : '',
+              webhook: gateway.webhookUrl,
+              environment: gateway.configuration?.environment,
+              currencies: gateway.configuration?.currencies,
+              supportedMethods: gateway.paymentMethods,
+            },
+            fees: {
+              percentage: gateway.configuration?.feePercentage,
+              fixedAmount: gateway.configuration?.fixedAmount,
+              minimumFee: gateway.configuration?.minimumFee,
+              maximumFee: gateway.configuration?.maximumFee,
+            },
+            updatedAt: gateway.updatedAt,
+            message: 'Hotel gateway configuration created successfully',
+          },
+        };
+      } else {
+        // Update existing gateway
+        const updatePayload = {
+          isActive: isEnabled,
+          merchantId: configuration?.merchantId,
+          apiKey: configuration?.apiKey,
+          secretKey: configuration?.secretKey,
+          webhookUrl: configuration?.webhook,
+          paymentMethods: configuration?.supportedMethods,
+          configuration: {
+            environment: configuration?.environment,
+            currencies: configuration?.currencies,
+            feePercentage: fees?.percentage,
+            fixedAmount: fees?.fixedAmount,
+            minimumFee: fees?.minimumFee,
+            maximumFee: fees?.maximumFee,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        };
+
+        const gateway = await this.settingsService.update(gatewayId, tenantId, updatePayload);
+        
+        return {
+          success: true,
+          data: {
+            id: gateway.id,
+            level: 'HOTEL',
+            hotelId,
+            tenantId,
+            isEnabled: gateway.isActive,
+            configuration: {
+              merchantId: gateway.merchantId,
+              apiKey: gateway.apiKey ? '***hidden***' : '',
+              secretKey: gateway.secretKey ? '***hidden***' : '',
+              webhook: gateway.webhookUrl,
+              environment: gateway.configuration?.environment,
+              currencies: gateway.configuration?.currencies,
+              supportedMethods: gateway.paymentMethods,
+            },
+            fees: {
+              percentage: gateway.configuration?.feePercentage,
+              fixedAmount: gateway.configuration?.fixedAmount,
+              minimumFee: gateway.configuration?.minimumFee,
+              maximumFee: gateway.configuration?.maximumFee,
+            },
+            updatedAt: gateway.updatedAt,
+            message: 'Hotel gateway configuration updated successfully',
+          },
+        };
+      }
     } catch (error) {
-      this.logger.error(`Failed to update gateway: ${error.message}`, error.stack);
-      return {
-        success: false,
-        error: error.message
-      };
+      this.logger.error('Error updating hotel gateway:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
+  @MessagePattern('gateway.updateChain')
+  async updateChainGateway(@Payload() data: any) {
+    try {
+      this.logger.log('Received gateway.updateChain request:', data);
+      const { gatewayId, tenantId, chainId, isEnabled, configuration, fees, ...updateData } = data;
+      
+      // Check if this is a default gateway (needs to be created)
+      if (gatewayId && gatewayId.includes('-default')) {
+        // Extract gateway type from default ID
+        const gatewayTypeMap = {
+          'vnpay-default': PaymentGateway.VNPAY,
+          'stripe-default': PaymentGateway.STRIPE,
+          'momo-default': PaymentGateway.MOMO,
+          'onepay-default': PaymentGateway.ONEPAY,
+        };
+        
+        const gatewayType = gatewayTypeMap[gatewayId];
+        if (!gatewayType) {
+          throw new Error(`Unknown gateway type: ${gatewayId}`);
+        }
+        
+        const createData = {
+          tenantId,
+          hotelId: undefined, // Chain level has no specific hotel
+          gatewayType,
+          isActive: isEnabled || false,
+          merchantId: configuration?.merchantId,
+          apiKey: configuration?.apiKey,
+          secretKey: configuration?.secretKey,
+          webhookUrl: configuration?.webhook,
+          currency: 'VND',
+          paymentMethods: configuration?.supportedMethods || [],
+          configuration: {
+            environment: configuration?.environment || 'SANDBOX',
+            currencies: configuration?.currencies || ['VND'],
+            feePercentage: fees?.percentage,
+            fixedAmount: fees?.fixedAmount,
+            minimumFee: fees?.minimumFee,
+            maximumFee: fees?.maximumFee,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        };
+
+        const gateway = await this.settingsService.create(createData);
+        
+        return {
+          success: true,
+          data: {
+            id: gateway.id,
+            level: 'CHAIN',
+            chainId,
+            tenantId,
+            isEnabled: gateway.isActive,
+            configuration: {
+              merchantId: gateway.merchantId,
+              apiKey: gateway.apiKey ? '***hidden***' : '',
+              secretKey: gateway.secretKey ? '***hidden***' : '',
+              webhook: gateway.webhookUrl,
+              environment: gateway.configuration?.environment,
+              currencies: gateway.configuration?.currencies,
+              supportedMethods: gateway.paymentMethods,
+            },
+            fees: {
+              percentage: gateway.configuration?.feePercentage,
+              fixedAmount: gateway.configuration?.fixedAmount,
+              minimumFee: gateway.configuration?.minimumFee,
+              maximumFee: gateway.configuration?.maximumFee,
+            },
+            updatedAt: gateway.updatedAt,
+            message: 'Chain gateway configuration created successfully',
+          },
+        };
+      } else {
+        // Update existing gateway
+        const updatePayload = {
+          isActive: isEnabled,
+          merchantId: configuration?.merchantId,
+          apiKey: configuration?.apiKey,
+          secretKey: configuration?.secretKey,
+          webhookUrl: configuration?.webhook,
+          paymentMethods: configuration?.supportedMethods,
+          configuration: {
+            environment: configuration?.environment,
+            currencies: configuration?.currencies,
+            feePercentage: fees?.percentage,
+            fixedAmount: fees?.fixedAmount,
+            minimumFee: fees?.minimumFee,
+            maximumFee: fees?.maximumFee,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        };
+
+        const gateway = await this.settingsService.update(gatewayId, tenantId, updatePayload);
+        
+        return {
+          success: true,
+          data: {
+            id: gateway.id,
+            level: 'CHAIN',
+            chainId,
+            tenantId,
+            isEnabled: gateway.isActive,
+            configuration: {
+              merchantId: gateway.merchantId,
+              apiKey: gateway.apiKey ? '***hidden***' : '',
+              secretKey: gateway.secretKey ? '***hidden***' : '',
+              webhook: gateway.webhookUrl,
+              environment: gateway.configuration?.environment,
+              currencies: gateway.configuration?.currencies,
+              supportedMethods: gateway.paymentMethods,
+            },
+            fees: {
+              percentage: gateway.configuration?.feePercentage,
+              fixedAmount: gateway.configuration?.fixedAmount,
+              minimumFee: gateway.configuration?.minimumFee,
+              maximumFee: gateway.configuration?.maximumFee,
+            },
+            updatedAt: gateway.updatedAt,
+            message: 'Chain gateway configuration updated successfully',
+          },
+        };
+      }
+    } catch (error) {
+      this.logger.error('Error updating chain gateway:', error);
+      return { success: false, error: error.message };
     }
   }
 
@@ -1160,22 +1384,73 @@ export class PaymentNatsController {
   async testGateway(@Payload() data: any) {
     try {
       this.logger.log('Received gateway.test request:', data);
-      // Mock test response
+      const { id, tenantId, hotelId, amount, currency } = data;
+      
+      // Cannot test default gateways
+      if (id.includes('-default')) {
+        throw new Error('Gateway must be configured before testing');
+      }
+      
+      // Get gateway settings
+      const gateway = await this.settingsService.findOne(id, tenantId);
+      
+      if (!gateway || !gateway.isActive) {
+        throw new Error('Gateway not found or not active');
+      }
+      
+      if (!gateway.merchantId || !gateway.apiKey || !gateway.secretKey) {
+        throw new Error('Gateway not properly configured - missing credentials');
+      }
+      
+      // Perform actual gateway test using the gateway service
+      const testPayment = {
+        amount: parseFloat(amount || '100'),
+        currency: currency || 'VND',
+        description: 'Gateway Test Transaction',
+        metadata: { test: true },
+        paymentMethod: 'TEST' as any,
+      };
+      
+      const startTime = Date.now();
+      const result = await this.gatewayService.processPayment(
+        gateway.gatewayType,
+        tenantId,
+        hotelId || '',
+        testPayment
+      );
+      const responseTime = Date.now() - startTime;
+      
+      // Update last tested time in database
+      await this.settingsService.update(id, tenantId, {
+        configuration: {
+          ...gateway.configuration,
+          lastTestedAt: new Date().toISOString(),
+        },
+      });
+      
       return {
         success: true,
         data: {
-          id: data.id,
-          testStatus: 'SUCCESS',
-          testAmount: data.amount,
-          testCurrency: data.currency,
+          id,
+          testStatus: result.success ? 'SUCCESS' : 'FAILED',
+          testAmount: amount,
+          testCurrency: currency,
+          responseTime,
+          status: result.status,
+          transactionId: result.transactionId,
           testedAt: new Date().toISOString(),
-          message: 'Gateway test completed successfully'
+          message: result.success ? 'Gateway test completed successfully' : result.errorMessage
         }
       };
     } catch (error) {
       this.logger.error(`Failed to test gateway: ${error.message}`, error.stack);
       return {
         success: false,
+        data: {
+          testStatus: 'FAILED',
+          responseTime: 0,
+          message: error.message
+        },
         error: error.message
       };
     }

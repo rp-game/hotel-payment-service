@@ -8,10 +8,10 @@ export class CreatePaymentSettingDto {
   @IsNotEmpty()
   tenantId: string;
 
-  @ApiProperty({ description: 'Hotel ID for multi-hotel support' })
+  @ApiProperty({ description: 'Hotel ID for multi-hotel support', required: false })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  hotelId: string;
+  hotelId?: string;
 
   @ApiProperty({ description: 'Type of payment gateway', enum: PaymentGateway })
   @IsEnum(PaymentGateway)

@@ -80,8 +80,8 @@ export class WebhookService {
         if (settings) {
           const verificationResult = await this.onePayGatewayService.handleWebhook(settings, webhookData);
           if (!verificationResult.success) {
-            this.logger.error(`OnePay webhook verification failed: ${verificationResult.message}`);
-            return { success: false, error: verificationResult.message };
+            this.logger.error(`OnePay webhook verification failed: ${verificationResult.vpc_Message || 'Unknown error'}`);
+            return { success: false, error: verificationResult.vpc_Message || 'Verification failed' };
           }
         }
       }
@@ -115,8 +115,8 @@ export class WebhookService {
         if (settings) {
           const verificationResult = await this.vnpayGatewayService.handleWebhook(settings, webhookData);
           if (!verificationResult.success) {
-            this.logger.error(`VNPay webhook verification failed: ${verificationResult.message}`);
-            return { success: false, error: verificationResult.message };
+            this.logger.error(`VNPay webhook verification failed: ${verificationResult.Message || 'Unknown error'}`);
+            return { success: false, error: verificationResult.Message || 'Verification failed' };
           }
         }
       }

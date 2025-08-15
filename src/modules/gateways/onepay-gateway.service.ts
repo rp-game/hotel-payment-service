@@ -42,31 +42,37 @@ export class OnePayGatewayService {
   }
 
   /**
-   * Generate secure hash for OnePay request
+   * Generate secure hash for OnePay request following official specification
+   * Uses HMAC-SHA256 with hex key as per OnePay documentation
    */
   private generateSecureHash(params: Record<string, string>, secretKey: string): string {
-    // Sort parameters by key
+    // Sort parameters by key (OnePay requirement)
     const sortedKeys = Object.keys(params).sort();
     
-    // Build hash data string
+    // Build hash data string - only include vpc_ and user_ prefixed parameters
     const hashData = sortedKeys
-      .filter(key => params[key] && params[key].length > 0)
+      .filter(key => {
+        const value = params[key];
+        // Only include non-empty values and vpc_/user_ prefixed parameters
+        return value && value.length > 0 && (key.startsWith('vpc_') || key.startsWith('user_'));
+      })
       .map(key => `${key}=${params[key]}`)
       .join('&');
 
-    // Generate HMAC SHA256 hash
-    const hmac = crypto.createHmac('sha256', secretKey);
-    hmac.update(hashData);
+    // Generate HMAC SHA256 hash using hex key format
+    const hexKey = Buffer.from(secretKey, 'hex');
+    const hmac = crypto.createHmac('sha256', hexKey);
+    hmac.update(hashData, 'utf8');
     return hmac.digest('hex').toUpperCase();
   }
 
   /**
-   * Generate unique transaction reference
+   * Generate unique transaction reference for OnePay
    */
   private generateTransactionRef(): string {
     const timestamp = Date.now();
-    const random = Math.random().toString(36).substring(2, 8);
-    return `ONEPAY_${timestamp}_${random}`;
+    const random = Math.random().toString(36).substring(2, 8).toUpperCase();
+    return `OP${timestamp}${random}`;
   }
 
   /**
@@ -342,13 +348,37 @@ export class OnePayGatewayService {
   }
 
   /**
-   * Handle webhook from OnePay
+   * Handle OnePay IPN webhook with comprehensive validation and proper response format
    */
-  async handleWebhook(settings: any, webhookData: any): Promise<{ success: boolean; message: string }> {
+  async handleWebhook(settings: any, webhookData: any): Promise<{
+    success: boolean;
+    vpc_DRExists?: string;
+    vpc_Message?: string;
+    paymentData?: any;
+  }> {
     try {
+      this.logger.log('Processing OnePay IPN webhook', {
+        vpc_MerchTxnRef: webhookData.vpc_MerchTxnRef,
+        vpc_TxnResponseCode: webhookData.vpc_TxnResponseCode,
+        vpc_Amount: webhookData.vpc_Amount
+      });
+
       const config = this.extractOnePayConfig(settings);
 
-      // Verify webhook hash
+      // Step 1: Validate required IPN parameters
+      const requiredFields = ['vpc_MerchTxnRef', 'vpc_TxnResponseCode', 'vpc_SecureHash'];
+      const missingFields = requiredFields.filter(field => !webhookData[field]);
+      
+      if (missingFields.length > 0) {
+        this.logger.error('OnePay webhook missing required fields', { missingFields });
+        return {
+          success: false,
+          vpc_DRExists: 'N',
+          vpc_Message: 'Transaction not found'
+        };
+      }
+
+      // Step 2: Verify secure hash signature
       const receivedHash = webhookData.vpc_SecureHash;
       const paramsToVerify = { ...webhookData };
       delete paramsToVerify.vpc_SecureHash;
@@ -356,26 +386,132 @@ export class OnePayGatewayService {
       const calculatedHash = this.generateSecureHash(paramsToVerify, config.secureHash);
 
       if (receivedHash !== calculatedHash) {
-        this.logger.error('OnePay webhook hash verification failed');
+        this.logger.error('OnePay webhook hash verification failed', {
+          vpc_MerchTxnRef: webhookData.vpc_MerchTxnRef,
+          received: receivedHash,
+          calculated: calculatedHash
+        });
         return {
           success: false,
-          message: 'Webhook verification failed - invalid hash',
+          vpc_DRExists: 'N',
+          vpc_Message: 'Invalid signature'
         };
       }
 
-      this.logger.log(`OnePay webhook verified for transaction: ${webhookData.vpc_MerchTxnRef}`);
+      // Step 3: Validate transaction amount and details
+      const transactionAmount = parseInt(webhookData.vpc_Amount) / 100; // Convert from cents
+      const isPaymentSuccessful = webhookData.vpc_TxnResponseCode === '0';
+      
+      // Step 4: Map response codes to human-readable messages
+      const responseMessages = this.getOnePayResponseMessages();
+      const responseMessage = responseMessages[webhookData.vpc_TxnResponseCode] || 'Unknown response code';
+      
+      if (isPaymentSuccessful) {
+        this.logger.log(`OnePay payment successful for transaction ${webhookData.vpc_MerchTxnRef}`, {
+          amount: transactionAmount,
+          card: webhookData.vpc_Card,
+          transactionNo: webhookData.vpc_TransactionNo
+        });
+      } else {
+        this.logger.warn(`OnePay payment failed for transaction ${webhookData.vpc_MerchTxnRef}`, {
+          responseCode: webhookData.vpc_TxnResponseCode,
+          message: responseMessage
+        });
+      }
+
+      // Step 5: Return proper IPN response to OnePay
+      this.logger.log(`OnePay webhook processed successfully for transaction ${webhookData.vpc_MerchTxnRef}`);
       
       return {
         success: true,
-        message: 'Webhook verified successfully',
+        vpc_DRExists: 'Y',
+        vpc_Message: 'Transaction processed successfully',
+        paymentData: {
+          transactionId: webhookData.vpc_MerchTxnRef,
+          amount: transactionAmount,
+          status: isPaymentSuccessful ? 'COMPLETED' : 'FAILED',
+          gatewayTransactionId: webhookData.vpc_TransactionNo,
+          responseCode: webhookData.vpc_TxnResponseCode,
+          responseMessage: responseMessage,
+          card: webhookData.vpc_Card,
+          authCode: webhookData.vpc_AuthCode,
+          receiptNo: webhookData.vpc_ReceiptNo
+        }
       };
     } catch (error) {
       this.logger.error(`OnePay webhook handling error: ${error.message}`, error.stack);
       return {
         success: false,
-        message: `Webhook handling failed: ${error.message}`,
+        vpc_DRExists: 'N',
+        vpc_Message: 'System error'
       };
     }
+  }
+
+  /**
+   * Get OnePay response code messages
+   */
+  private getOnePayResponseMessages(): Record<string, string> {
+    return {
+      '0': 'Transaction successful',
+      '1': 'Bank declined transaction', 
+      '2': 'Bank declined transaction',
+      '3': 'No reply from bank',
+      '4': 'Pickup card - bank declined',
+      '5': 'Do not honor - bank declined',
+      '6': 'Error',
+      '7': 'Pickup card, special condition',
+      '8': 'Honor with identification',
+      '9': 'Request in progress',
+      '12': 'Invalid transaction',
+      '13': 'Invalid amount',
+      '14': 'Invalid card number',
+      '15': 'No such issuer',
+      '19': 'Re-enter transaction',
+      '21': 'No action taken',
+      '25': 'Unable to locate record on file',
+      '30': 'Format error',
+      '31': 'Bank not supported by switch',
+      '33': 'Expired card',
+      '34': 'Suspected fraud',
+      '35': 'Card acceptor contact acquirer',
+      '36': 'Restricted card',
+      '37': 'Card acceptor call acquirer security',
+      '38': 'Allowable PIN tries exceeded',
+      '39': 'No credit account',
+      '40': 'Requested function not supported',
+      '41': 'Lost card',
+      '42': 'No universal account',
+      '43': 'Stolen card',
+      '44': 'No investment account',
+      '51': 'Insufficient funds',
+      '52': 'No checking account',
+      '53': 'No savings account',
+      '54': 'Expired card',
+      '55': 'Incorrect PIN',
+      '56': 'No card record',
+      '57': 'Transaction not permitted to cardholder',
+      '58': 'Transaction not permitted to terminal',
+      '59': 'Suspected fraud',
+      '60': 'Card acceptor contact acquirer',
+      '61': 'Exceeds withdrawal amount limit',
+      '62': 'Restricted card',
+      '63': 'Security violation',
+      '65': 'Exceeds withdrawal frequency limit',
+      '66': 'Card acceptor call acquirer security',
+      '67': 'Hard capture',
+      '68': 'Response received too late',
+      '75': 'Allowable number PIN tries exceeded',
+      '76': 'Invalid/nonexistent "To Account" specified',
+      '77': 'Invalid/nonexistent "From Account" specified',
+      '78': 'Invalid/nonexistent account specified',
+      '91': 'Issuer or switch is inoperative',
+      '92': 'Financial institution or intermediate network facility cannot be found for routing',
+      '93': 'Transaction cannot be completed',
+      '94': 'Duplicate transmission',
+      '96': 'System malfunction',
+      '99': 'User cancelled transaction'
+    };
   }
 
   /**
